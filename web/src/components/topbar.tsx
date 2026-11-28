@@ -51,13 +51,13 @@ export function Topbar({ onMenuToggle }: { onMenuToggle: () => void }) {
         title="Toggle theme"
       >
         {theme === "dark" ? (
-          <Sun style={{ color: "#f59e0b" }} />
+          <Sun style={{ color: "var(--warn)" }} />
         ) : (
-          <Moon style={{ color: "#6366f1" }} />
+          <Moon style={{ color: "var(--violet)" }} />
         )}
       </Button>
       <Button variant="ghost" size="icon" onClick={onLogout} aria-label="Log out" title="Log out">
-        <LogOut style={{ color: "#f87171" }} />
+        <LogOut style={{ color: "var(--err)" }} />
       </Button>
     </div>
   )

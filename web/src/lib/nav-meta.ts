@@ -30,16 +30,16 @@ export type NavMeta = {
 }
 
 export const NAV: NavMeta[] = [
-  { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard, color: "#60a5fa" },
-  { to: "/messages", label: "Live messages", icon: Activity, color: "#4ade80" },
-  { to: "/configurations", label: "Configurations", icon: SlidersHorizontal, color: "#a78bfa", section: "Configuration" },
-  { to: "/rules", label: "Rules", icon: ListTree, color: "#f97316" },
-  { to: "/providers", label: "Providers", icon: Server, color: "#38bdf8" },
-  { to: "/policies", label: "Groups", icon: Shield, color: "#fb7185", match: ["/policies", "/groups"] },
-  { to: "/connectors", label: "Connectors", icon: Database, color: "#2dd4bf" },
-  { to: "/api-keys", label: "API keys", icon: KeyRound, color: "#facc15" },
-  { to: "/bindings", label: "Bindings", icon: Waypoints, color: "#22d3ee" },
-  { to: "/settings", label: "Settings", icon: SettingsIcon, color: "#94a3b8", section: "System" },
+  { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard, color: "var(--info)" },
+  { to: "/messages", label: "Live messages", icon: Activity, color: "var(--ok)" },
+  { to: "/configurations", label: "Configurations", icon: SlidersHorizontal, color: "var(--violet)", section: "Configuration" },
+  { to: "/rules", label: "Rules", icon: ListTree, color: "var(--warn)" },
+  { to: "/providers", label: "Providers", icon: Server, color: "var(--info)" },
+  { to: "/policies", label: "Groups", icon: Shield, color: "var(--err)", match: ["/policies", "/groups"] },
+  { to: "/connectors", label: "Connectors", icon: Database, color: "var(--accent)" },
+  { to: "/api-keys", label: "API keys", icon: KeyRound, color: "var(--warn)" },
+  { to: "/bindings", label: "Bindings", icon: Waypoints, color: "var(--accent)" },
+  { to: "/settings", label: "Settings", icon: SettingsIcon, color: "var(--text-3)", section: "System" },
 ]
 
 // navMetaForPath resolves a pathname to its owning section by longest matching

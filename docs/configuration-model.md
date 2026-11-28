@@ -74,7 +74,7 @@ flowchart TB
 2. **Subdirectories and non-`.yaml` entries are skipped silently.** Only regular files whose extension is `.yaml` are considered (`internal/config/config_model.go::Load`).
 3. **No fixed-filename allowlist.** Under v2 the loader merges **any** `*.yaml` filename — there is no pinned set of `providers.yaml` / `policy.yaml` / `admin.yaml`. Operators may split blocks across files however they like, or put everything in one file. The filenames in this doc's examples are a recommended convention, not a requirement.
 4. **Directory must contain at least one `.yaml` file.** Zero accepted files raises `ErrEmptyDirectory`.
-5. **Each top-level block has a single authoring home.** A block (`providers`, `groups`, `configurations`, `api_keys`, `connectors`, `rules`, `advisors`, `admin`, `telemetry`, `pricing`) set by **two** files aborts the load with `ErrDuplicateKey`, naming both files. This is enforced in `mergeDoc` by a `seen` map of block → filename. A given block may live in any file, but only one.
+5. **Each top-level block has a single authoring home.** A block (`providers`, `groups`, `configurations`, `api_keys`, `connectors`, `rules`, `admin`, `telemetry`, `pricing`) set by **two** files aborts the load with `ErrDuplicateKey`, naming both files. This is enforced in `mergeDoc` by a `seen` map of block → filename. A given block may live in any file, but only one.
 6. **Files are processed in alphabetical filename order.** Ordering is deterministic but irrelevant to the result — the single-authoring-home rule means no block is ever set twice, so there are no last-writer-wins merge semantics.
 7. **The legacy `backends:` key is rejected hard.** The block was renamed `providers:` in the Vocabulary Refactor with no back-compat alias; a file carrying `backends:` aborts with `ErrLegacyProvidersKey` rather than silently ignoring it (`internal/config/config_model.go::Load`).
 8. **Trusted contents.** The loader performs no `${VAR}` expansion and no `env:` substitution — decoded values pass through verbatim. See [Why no `${VAR}` substitution](#why-no-var-substitution).
@@ -100,7 +100,6 @@ The loader recognises **ten** top-level keys (`internal/config/loader.go:13-24`,
 | `admin` | Management-console gate. Optional; absent means the console never starts. |
 | `telemetry` | Operator-tunable telemetry knobs (today: GenAI content-capture byte caps). Optional; absent resolves to built-in defaults. |
 | `pricing` | Per-request USD cost estimation: rate-card overrides over the embedded defaults. Optional; absent means costing off. |
-| `advisors` | Agent-aware routing (added v2.3.0): advisor configuration for classifying agents and pinning models per conversation. Optional; absent means agent-aware routing off. |
 
 The pre-rename `backends:` key is rejected with `ErrLegacyProvidersKey`. Any other unrecognised top-level key is silently ignored by the YAML decoder (the `configDoc` struct only has fields for the ten blocks above plus the `backends` trap).
 
@@ -255,7 +254,6 @@ configurations:
 | `rule_names` | []string | no | Names of **transform** rules from the top-level `rules:` library this configuration applies (body/header/query rewrites, tags, short-circuits — not routing). Unknown names abort load with `ErrUnknownRuleName`. Evaluation order = list order. |
 | `tags` | map[string]string | no | Static configuration-level labels propagated to telemetry for every request under this configuration. **Not** the same channel as rule-attached request tags or binding tags — `configurations[].tags` does not bump `gateway.tags.applied.total`. Use this for static metadata (`tier: production`); use [`addTag`](actions.md#addtag) rule actions or [`Binding.tags`](#bindings-inside-a-configuration) for per-request labels. |
 | `connector_bindings` | []ConnectorBinding | no | Attaches one or more top-level connectors with per-binding sampling / filter / size-cap overrides. Empty (or absent) means no records are captured — the reporter skips record emission when a configuration has no bindings (`cmd/gateway/reporter.go:608`); body capture itself still runs, feeding the rules engine and the admin live feed. See [connector-bindings.md](connector-bindings.md). |
-| `agent_routing` | *AgentRouting | no | Agent-aware routing (added v2.3.0): per-configuration overrides for classifying agents and pinning models per conversation. |
 
 ---
 
@@ -753,7 +751,7 @@ The loader performs no `${VAR}` expansion and no `env:` substitution — decoded
 - **One source of truth per secret.** A `${OPENAI_KEY}` literal would make the file meaningless without the env, and the env var becomes the de-facto source of truth — not what the admin console shows, what the bundler exports, or what the validator sees. Literal strings keep the YAML the canonical artefact.
 - **Only file paths are env-overridable.** `SLIPSPACE_CONFIG_DIR` selects the dir; everything inside is read as-is.
 
-The in-YAML indirections are the connector `secret_ref` field (`env:NAME` or `file:/path`, `contracts/config/connectors.go:148-150`) and the connector auth `*_ref` fields (`access_key_id_ref`, `secret_access_key_ref`, `external_id_ref`, `sas_token_ref`, `account_key_ref` — `contracts/config/connectors.go:173-198`), all resolved by the connector factory when the destination is built, plus `advisors.<name>.hmac_secret_file` (`contracts/config/advisors.go:45-49`), a file path read once at startup by `cmd/gateway/agentrouting.go:24`. None of them is expanded by the loader.
+The in-YAML indirections are the connector `secret_ref` field (`env:NAME` or `file:/path`, `contracts/config/connectors.go:148-150`) and the connector auth `*_ref` fields (`access_key_id_ref`, `secret_access_key_ref`, `external_id_ref`, `sas_token_ref`, `account_key_ref` — `contracts/config/connectors.go:173-198`), all resolved by the connector factory when the destination is built. None of them is expanded by the loader.
 
 The two intentional exceptions are `SLIPSPACE_ADMIN_PASSWORD` (kept out of YAML for production hygiene) and the server-level `SLIPSPACE_*` env vars (not in YAML at all). See [environment-variables.md](environment-variables.md).
 
@@ -763,7 +761,7 @@ The two intentional exceptions are `SLIPSPACE_ADMIN_PASSWORD` (kept out of YAML 
 
 The invariants the loader enforces, and the sentinel each violation wraps (`internal/config/errors.go`, `internal/config/config_validate.go`). Many binding/provider/group failures wrap the umbrella `ErrValidation` with a specific message at the call site.
 
-`ResolvedConfig.Validate` first guards the empty tree — `len(r.Configurations) == 0` returns `ErrNoConfigurations` (`internal/config/config_validate.go:31-33`) — then runs six steps in order (`config_validate.go:34-49`): `validateProviders` → `validateGroups` → `validateLibraries` → `Pricing.Validate` → `validateAdvisors` → `validateConfigurations`. So the pricing block's own `Validate` and the advisors/`agent_routing` cross-check (the named advisor must exist in the `advisors` block; `allow_models` must be non-empty) both run **before** configuration and binding validation — a bad rate card or a dangling advisor reference aborts the load before any binding error is reported.
+`ResolvedConfig.Validate` guards the empty tree (`ErrNoConfigurations`), then validates providers, groups, rule/connector libraries, pricing, and configurations in that order.
 
 | Sentinel | Triggered by |
 |---|---|
@@ -794,7 +792,7 @@ The admin block's `ErrPasswordRequired` / `ErrInvalidBindAddr` are not load-time
 
 These are documented intentionally — don't fix them without checking the milestone first.
 
-1. **Live edits flow through the admin write API only.** The write API carries CRUD for rules, providers, groups, configurations, api_keys, and connectors — `GET`/`POST`/`PUT`/`DELETE` per resource, plus a `PATCH /api/v1/config/api-keys/{id}` that api_keys alone registers (`internal/admin/mux.go:202-203`) for partial updates such as enable/disable without resubmitting the whole key; every mutation clones the live snapshot, validates (`RevalidateAndIndex`), persists atomically, and publishes through `config.Store.Replace` so the next request sees the new config — no restart, no torn reads (see [Atomic snapshot store](#atomic-snapshot-store)). Direct YAML edits on disk (and the `admin`, `telemetry`, `pricing` and `advisors` blocks, none of which have write endpoints) still require a process restart. An `fsnotify`-based reload path for on-disk edits remains an unscheduled backlog item — no fsnotify dependency exists in the tree.
+1. **Live edits flow through the admin write API only.** The write API carries CRUD for rules, providers, groups, configurations, api_keys, and connectors — `GET`/`POST`/`PUT`/`DELETE` per resource, plus a `PATCH /api/v1/config/api-keys/{id}` that api_keys alone registers (`internal/admin/mux.go:202-203`) for partial updates such as enable/disable without resubmitting the whole key; every mutation clones the live snapshot, validates (`RevalidateAndIndex`), persists atomically, and publishes through `config.Store.Replace` so the next request sees the new config — no restart, no torn reads (see [Atomic snapshot store](#atomic-snapshot-store)). Direct YAML edits on disk (and the `admin`, `telemetry`, `pricing` blocks, none of which have write endpoints) still require a process restart. An `fsnotify`-based reload path for on-disk edits remains an unscheduled backlog item — no fsnotify dependency exists in the tree.
 
    ### Atomic snapshot store
 

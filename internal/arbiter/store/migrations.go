@@ -712,17 +712,8 @@ ALTER TABLE request_events ADD COLUMN IF NOT EXISTS cost_usd DOUBLE PRECISION NO
 	{
 		version: 21,
 		name:    "advise_audit",
-		// Agent-routing judgement audit log: one row per advisory decision the
-		// advise handler serves (fresh judgement, cache hit, or judge failure),
-		// carrying the full request payload the judge saw and the verdict it
-		// returned. Written post-response by the advise handler (never on the
-		// advisory path's latency budget); append-only. Like scan_audit, this
-		// is a derived control-plane table — NOT the S3/spool Record channel —
-		// so reading it from the console stays inside invariant #4.
-		//
-		// The received_at index backs the newest-first audit list; the
-		// conversation_id index backs the savings join against request_events
-		// (which is itself indexed on conversation_id).
+		// Historical migration for retired agent routing. Preserve migration
+		// history and existing audit data; no runtime readers or writers remain.
 		sql: `
 CREATE TABLE IF NOT EXISTS advise_audit (
     id                 BIGSERIAL PRIMARY KEY,

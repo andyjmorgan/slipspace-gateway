@@ -71,93 +71,6 @@ type Config struct {
 	// Scanner is the optional Arbiter async security scanner. Disabled by
 	// default — the Arbiter is fully functional without it.
 	Scanner Scanner `yaml:"scanner"`
-	// Advise is the optional agent-aware routing advisor: an HMAC-trusted
-	// endpoint gateways ask to classify a conversation at birth, answered by
-	// prompting a judge model (routed through a gateway). Disabled by default.
-	Advise Advise `yaml:"advise"`
-}
-
-// Advise configures the agent-aware routing advisor (POST
-// /api/v1/advise/route). Gateways authenticate with the same HMAC registry as
-// the Record webhook. The advisor recommends; each gateway's allow_models
-// list decides — a bad prompt edit here cannot route traffic anywhere a
-// gateway has not approved.
-type Advise struct {
-	// Enabled turns the advisor on. Default false.
-	Enabled bool `yaml:"enabled"`
-	// Upstream is the judge model connection — conventionally a SlipSpace
-	// gateway with a dedicated advisor configuration, so the judge's own
-	// spend is attributed and its traffic is exempt from routing.
-	Upstream AdviseUpstream `yaml:"upstream"`
-	// Candidates is the cheaper models the judge may recommend, described to
-	// it in the prompt. A gateway still enforces its own allow_models.
-	Candidates []string `yaml:"candidates"`
-	// PromptFile optionally overrides the built-in judge rubric with an
-	// operator-authored one. The file is read at startup.
-	PromptFile string `yaml:"prompt_file,omitempty"`
-	// Rubric is the EFFECTIVE judge rubric (prompt_file contents, or the
-	// built-in default), resolved once at boot and stashed here so the
-	// applied-config snapshot served at GET /api/v1/settings shows exactly
-	// what the judge runs with. The yaml tag exists ONLY for that snapshot —
-	// handleSettings round-trips the config through yaml.Marshal, so a
-	// yaml:"-" field silently vanishes from /settings (v2.3.1 shipped that
-	// bug). It is derived state, not an authorable key: Validate rejects a
-	// config file that sets it.
-	Rubric string `yaml:"rubric,omitempty"`
-	// CacheTTLSeconds bounds the template-hash verdict cache. nil applies
-	// DefaultAdviseCacheTTLSeconds.
-	CacheTTLSeconds *int `yaml:"cache_ttl_seconds,omitempty"`
-	// ModelRates is the operator's per-model price weight (conventionally
-	// dollars per million input tokens), used ONLY to scale a down-ranked
-	// conversation's measured spend into its would-have-cost counterfactual
-	// on the advise savings endpoint: counterfactual = actual x
-	// rate[requested] / rate[pinned]. Ratios are what matter, not absolute
-	// dollars. A conversation whose requested or pinned model has no rate
-	// gets a null counterfactual — never a guessed one.
-	ModelRates map[string]float64 `yaml:"model_rates,omitempty"`
-}
-
-// AdviseUpstream is the judge model connection.
-type AdviseUpstream struct {
-	// BaseURL is the root of an Anthropic-messages-speaking endpoint (e.g.
-	// a SlipSpace gateway). The judge POSTs {base_url}/v1/messages.
-	BaseURL string `yaml:"base_url"`
-	// APIKeyFile is the path of the file holding the bearer credential (e.g.
-	// the advisor configuration's sk_live key). Only file paths live in
-	// config — never the secret itself.
-	APIKeyFile string `yaml:"api_key_file"`
-	// Model is the judge model name requested for classification calls.
-	Model string `yaml:"model"`
-	// TimeoutSeconds bounds one judge call. nil applies
-	// DefaultAdviseTimeoutSeconds.
-	TimeoutSeconds *int `yaml:"timeout_seconds,omitempty"`
-}
-
-// Advise defaults.
-const (
-	// DefaultAdviseTimeoutSeconds bounds one judge call when unset.
-	DefaultAdviseTimeoutSeconds = 30
-	// DefaultAdviseCacheTTLSeconds bounds the verdict cache when unset.
-	DefaultAdviseCacheTTLSeconds = 24 * 3600
-)
-
-// AdviseEnabled reports whether the routing advisor is on.
-func (c Config) AdviseEnabled() bool { return c.Advise.Enabled }
-
-// AdviseTimeoutSeconds resolves the judge call timeout.
-func (c Config) AdviseTimeoutSeconds() int {
-	if c.Advise.Upstream.TimeoutSeconds == nil || *c.Advise.Upstream.TimeoutSeconds <= 0 {
-		return DefaultAdviseTimeoutSeconds
-	}
-	return *c.Advise.Upstream.TimeoutSeconds
-}
-
-// AdviseCacheTTLSeconds resolves the verdict cache TTL.
-func (c Config) AdviseCacheTTLSeconds() int {
-	if c.Advise.CacheTTLSeconds == nil || *c.Advise.CacheTTLSeconds <= 0 {
-		return DefaultAdviseCacheTTLSeconds
-	}
-	return *c.Advise.CacheTTLSeconds
 }
 
 // Scanner configures the optional Arbiter async security scanner: the detector
@@ -478,39 +391,6 @@ func (c Config) Validate() error {
 		}
 	}
 
-	if c.Advise.Rubric != "" {
-		// Validate runs at Load time, before boot resolves the rubric — a
-		// non-empty value here can only come from the config file.
-		return errors.New("advise.rubric is derived at boot (from prompt_file or the built-in default); it is not an authorable key")
-	}
-	if c.Advise.Enabled {
-		if c.Advise.Upstream.BaseURL == "" {
-			return errors.New("advise.upstream.base_url is required when advise.enabled")
-		}
-		if c.Advise.Upstream.APIKeyFile == "" {
-			return errors.New("advise.upstream.api_key_file is required when advise.enabled")
-		}
-		if c.Advise.Upstream.Model == "" {
-			return errors.New("advise.upstream.model is required when advise.enabled")
-		}
-		if len(c.Advise.Candidates) == 0 {
-			return errors.New("advise.candidates is required when advise.enabled")
-		}
-		if len(c.Gateways) == 0 {
-			return errors.New("advise.enabled requires at least one registered gateway (the HMAC trust registry)")
-		}
-	}
-	// Rates are validated whenever provided (not only when advise.enabled) —
-	// the savings endpoint reads them for historical audit rows even after the
-	// advisor itself is switched off.
-	for model, rate := range c.Advise.ModelRates {
-		if model == "" {
-			return errors.New("advise.model_rates: empty model name")
-		}
-		if rate <= 0 {
-			return fmt.Errorf("advise.model_rates[%s]: rate must be > 0", model)
-		}
-	}
 	return nil
 }
 
