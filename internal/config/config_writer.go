@@ -21,12 +21,11 @@ var writableBlockOrder = []string{
 	keyAdmin,
 	keyTelemetry,
 	keyPricing,
-	keyAdvisors,
 }
 
 // editableBlocks is the set of top-level blocks the admin write surface owns.
 // A file is only ever rewritten when it holds one of these — a file containing
-// nothing but non-editable blocks (admin, telemetry, pricing, advisors) is left
+// nothing but non-editable blocks (admin, telemetry, pricing) is left
 // on disk untouched (comments and layout preserved). Those blocks are still
 // re-emitted when they share a file with an editable block, so a rewrite never
 // drops them.
@@ -51,7 +50,6 @@ var defaultBlockFile = map[string]string{
 	keyAdmin:          filenameAdmin,
 	keyTelemetry:      filenamePolicy,
 	keyPricing:        filenamePolicy,
-	keyAdvisors:       filenamePolicy,
 }
 
 // WriteConfig persists every editable block of a v2 resolved config back to
@@ -164,7 +162,6 @@ func blockPresence(r *ResolvedConfig) map[string]bool {
 		keyAdmin:          r.Admin != nil,
 		keyTelemetry:      telemetryAuthored,
 		keyPricing:        r.Pricing != nil,
-		keyAdvisors:       len(r.Advisors) > 0,
 	}
 }
 
@@ -191,8 +188,6 @@ func appendResolvedBlock(root *yaml.Node, block string, r *ResolvedConfig) error
 		return appendBlock(root, keyTelemetry, r.Telemetry)
 	case keyPricing:
 		return appendBlock(root, keyPricing, r.Pricing)
-	case keyAdvisors:
-		return appendBlock(root, keyAdvisors, r.Advisors)
 	}
 	return nil
 }

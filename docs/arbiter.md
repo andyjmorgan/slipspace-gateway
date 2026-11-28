@@ -74,8 +74,7 @@ flowchart LR
 
 - **Open probes** — `GET /healthz` (liveness) and `GET /readyz` (readiness; 503 until Postgres is reachable, so a load balancer drains the instance while the store recovers).
 - **Open HMAC Record webhook** — `POST /api/v1/ingest/record`. "Open" in the routing sense only: it carries no Basic auth, because the push **authenticates itself** via its `X-Slipspace-Signature` HMAC. See [arbiter-webhook.md](arbiter-webhook.md).
-- **Open HMAC routing advisor** — `POST /api/v1/advise/route` (present only when the `advise` config block is enabled). Same self-authenticating HMAC convention and the same `gateways[]` registry as the Record webhook, but a distinct channel: control-plane advice for agent-aware routing, neither telemetry nor audit. See [agent-routing.md](agent-routing.md).
-- **Basic-auth console + query API** — `GET /api/v1/dashboard/*`, `/api/v1/messages*`, `/api/v1/events*`, `/api/v1/sessions*`, `/api/v1/facets`, `/api/v1/tool-calls*`, `/api/v1/verdict/{id}`, `/api/v1/findings` and `/api/v1/advise/audit*` (`internal/arbiter/server/query.go::registerQueryRoutes`, mounted only when a query store is attached), plus `GET /api/v1/settings`, which `Server.Handler` mounts directly (`server.go:113-116`) and only when `WithAppliedConfig` attached a redacted snapshot — independent of the query store. Every API route is wrapped in `Server.basicAuth` (`server.go:161-170`). The SPA bundle itself is served **unauthenticated** at `GET /` (`server.go:117-119`) — only the API it calls is gated; the SPA drives its own login form. See [arbiter-api.md](arbiter-api.md).
+- **Basic-auth console + query API** — `GET /api/v1/dashboard/*`, `/api/v1/messages*`, `/api/v1/events*`, `/api/v1/sessions*`, `/api/v1/facets`, `/api/v1/tool-calls*`, `/api/v1/verdict/{id}`, `/api/v1/findings` (`internal/arbiter/server/query.go::registerQueryRoutes`, mounted only when a query store is attached), plus `GET /api/v1/settings`, which `Server.Handler` mounts directly (`server.go:113-116`) and only when `WithAppliedConfig` attached a redacted snapshot — independent of the query store. Every API route is wrapped in `Server.basicAuth` (`server.go:161-170`). The SPA bundle itself is served **unauthenticated** at `GET /` (`server.go:117-119`) — only the API it calls is gated; the SPA drives its own login form. See [arbiter-api.md](arbiter-api.md).
 
 **OTLP gRPC listener — default `0.0.0.0:8687`** (`config.DefaultOTLPBind`, `config.go:28`). One gRPC server registers **both** OTLP receivers (`internal/arbiter/ingest/grpc.go::NewOTLPServer`):
 
@@ -166,7 +165,6 @@ gateways:
 | `console.password_hash` | string | — (**required**) | **bcrypt** hash of the console password | `config.go:352` |
 | `gateways[].id` | string | — (**required**) | Stable gateway identifier echoed on its Record pushes and carried on events for stitching | `config.go:359` |
 | `gateways[].hmac_secret` | string | — (**required**) | Shared secret the gateway signs Record pushes with | `config.go:362` |
-| `advise` | block | — (disabled) | Optional HMAC-trusted agent-aware routing advisor, served at `POST /api/v1/advise/route` and wired via `Server.WithAdvise`; when absent the route is omitted | `config.go:77,85`, `server/server.go:79-82,106-109` |
 
 `content_max_bytes` is modelled as a `*int` so the loader can distinguish "unset" (take the `16384` default) from an explicit `0` (unlimited). `Config.ContentCap` (`config.go:413`) resolves the effective value, which the trace receiver treats as "keep the whole content" when `<= 0`.
 
@@ -181,9 +179,9 @@ When a span's assembled gen_ai content exceeds the effective cap, the service st
 - `gateways[i]: id is required` / `gateways[i] (<id>): hmac_secret is required` — a registry entry must be usable.
 - `gateways[i]: duplicate id "<id>"` — gateway ids must be unique, since they key the HMAC-secret map (`registry.New`, `registry/registry.go:34`).
 
-An empty `gateways` list is **valid** unless `advise.enabled` is set — the advisor requires at least one registered gateway for its HMAC trust registry (`config.go:547`). With no gateways and the advisor off, the service accepts no Record pushes (every webhook 401s as an unknown gateway) but still ingests OTLP and serves the console. Listener binds are *not* validated here; an unbindable address surfaces at `net.Listen` / `ListenAndServe` time.
+An empty `gateways` list is valid. With no gateways, the service accepts no Record pushes (every webhook returns 401 for an unknown gateway) but still ingests OTLP and serves the console. Listener binds are checked when the listener starts.
 
-Beyond the list above, `Validate` also checks the optional blocks: the `scanner` block when `scanner.enabled` (a non-empty `detectors` list, each with a unique `check_type` and an `endpoint`, a 32-byte base64 `evidence_key`, and well-formed scan filters — see [Scanner scan-scoping](#scanner-scan-scoping-filtering-and-severity)), and the `advise` block (`advise.rubric` is not authorable — it is derived at boot from `prompt_file` or the built-in default; `advise.upstream.protocol` must be `messages` or `responses` whenever set; and when `advise.enabled`, `upstream.base_url`, `upstream.model`, `candidates`, plus `upstream.api_key_file` on the `messages` path, are all required).
+When `scanner.enabled`, validation also requires a non-empty detector list, unique check types, detector endpoints, a 32-byte base64 evidence key, and valid scan filters. See [Scanner scan-scoping](#scanner-scan-scoping-filtering-and-severity).
 
 ### Scanner scan-scoping, filtering, and severity
 

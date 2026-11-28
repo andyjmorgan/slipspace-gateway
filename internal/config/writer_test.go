@@ -67,7 +67,7 @@ func TestAppendResolvedBlock_KnownBlocksSucceed(t *testing.T) {
 	blocks := []string{
 		keyProviders, keyGroups, keyConfigurations, keyAPIKeys,
 		keyRules, keyConnectors, keyAdmin, keyTelemetry,
-		keyPricing, keyAdvisors,
+		keyPricing,
 	}
 	for _, b := range blocks {
 		t.Run(b, func(t *testing.T) {

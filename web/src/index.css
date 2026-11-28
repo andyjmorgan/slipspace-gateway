@@ -1,46 +1,49 @@
 @import "tailwindcss";
+@import "@fontsource/ibm-plex-sans/latin-400.css";
+@import "@fontsource/ibm-plex-sans/latin-500.css";
+@import "@fontsource/ibm-plex-sans/latin-600.css";
+@import "@fontsource/ibm-plex-mono/latin-400.css";
+@import "@fontsource/ibm-plex-mono/latin-500.css";
 
 @custom-variant dark (&:is(.dark *));
 
 /* ─────────────────────────────────────────────────────────────────────────
-   SlipSpace console — design tokens (ported from prototype styles.css)
+   SlipSpace + Arbiter — andrewmorgan.ai tokens, aligned with Bifrost / Actors
    ───────────────────────────────────────────────────────────────────────── */
 
 :root {
   /* Surfaces — dark theme defaults */
-  --bg:             oklch(0.155 0.006 250);
-  --bg-1:           oklch(0.195 0.006 250);
-  --bg-2:           oklch(0.225 0.006 250);
-  --bg-3:           oklch(0.265 0.006 250);
-  --border:         oklch(0.305 0.006 250);
-  --border-strong: oklch(0.40 0.006 250);
-  --hover:          oklch(0.245 0.006 250);
+  --bg:             #0B0F13;
+  --bg-1:           #111821;
+  --bg-2:           #182029;
+  --bg-3:           #202B29;
+  --border:         #28322E;
+  --border-strong: #39453F;
+  --hover:          #202B29;
 
-  --text:    oklch(0.96 0.005 250);
-  --text-2:  oklch(0.78 0.008 250);
-  --text-3:  oklch(0.62 0.010 250);
-  --text-4:  oklch(0.46 0.012 250);
+  --text:    #F2F5F1;
+  --text-2:  #AAB4AE;
+  --text-3:  #7E8983;
+  --text-4:  #7E8983;
 
-  --accent:    oklch(0.75 0.13 235);
-  --accent-fg: oklch(0.18 0.04 240);
-  --accent-bg: oklch(0.30 0.08 235 / 0.18);
+  --accent:    #76947D;
+  --accent-fg: #111821;
+  --accent-bg: #1E3026;
 
-  --ok:        oklch(0.78 0.14 158);
-  --ok-bg:     oklch(0.78 0.14 158 / 0.13);
-  --warn:      oklch(0.82 0.13 75);
-  --warn-bg:   oklch(0.82 0.13 75 / 0.13);
-  --err:       oklch(0.70 0.18 22);
-  --err-bg:    oklch(0.70 0.18 22 / 0.16);
-  --info:      oklch(0.75 0.13 235);
-  --info-bg:   oklch(0.75 0.13 235 / 0.15);
-  --violet:    oklch(0.74 0.14 300);
-  --violet-bg: oklch(0.74 0.14 300 / 0.14);
+  --ok:        #69A487;
+  --ok-bg:     color-mix(in srgb, var(--ok) 14%, transparent);
+  --warn:      #C99A5A;
+  --warn-bg:   color-mix(in srgb, var(--warn) 14%, transparent);
+  --err:       #D6787C;
+  --err-bg:    color-mix(in srgb, var(--err) 14%, transparent);
+  --info:      #78A0BE;
+  --info-bg:   color-mix(in srgb, var(--info) 14%, transparent);
+  --violet:    #A88BB3;
+  --violet-bg: color-mix(in srgb, var(--violet) 14%, transparent);
 
-  /* Token-throughput chart curves — input vs output share a hue family
-     with the accent (cyan/blue) so they don't fight the derived
-     provider colours. */
-  --p-input:          oklch(0.78 0.10 220);
-  --p-output:         oklch(0.74 0.15 290);
+  /* Throughput curves use the brand blue and plum accents. */
+  --p-input:          #78A0BE;
+  --p-output:         #A88BB3;
 
   --radius:     6px;
   --radius-lg: 10px;
@@ -49,8 +52,8 @@
   --shadow-md:  0 6px 24px -8px oklch(0 0 0 / 0.45), 0 1px 0 oklch(0 0 0 / 0.20);
   --shadow-pop: 0 24px 64px -12px oklch(0 0 0 / 0.55), 0 1px 0 oklch(0 0 0 / 0.30);
 
-  --font-sans: "Geist", ui-sans-serif, system-ui, -apple-system, sans-serif;
-  --font-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
 
   --sidebar-w: 232px;
   --header-h:  56px;
@@ -59,36 +62,36 @@
 }
 
 :root.light {
-  --bg:             oklch(0.985 0.002 250);
-  --bg-1:           oklch(1.00 0.000 250);
-  --bg-2:           oklch(0.965 0.004 250);
-  --bg-3:           oklch(0.940 0.005 250);
-  --border:         oklch(0.895 0.005 250);
-  --border-strong: oklch(0.80 0.008 250);
-  --hover:          oklch(0.955 0.004 250);
+  --bg:             #F5F7F4;
+  --bg-1:           #FFFFFF;
+  --bg-2:           #EEF2EE;
+  --bg-3:           #E5EBE5;
+  --border:         #DCE2DD;
+  --border-strong: #C3CCC5;
+  --hover:          #E5EBE5;
 
-  --text:    oklch(0.20 0.012 250);
-  --text-2:  oklch(0.36 0.012 250);
-  --text-3:  oklch(0.52 0.012 250);
-  --text-4:  oklch(0.66 0.012 250);
+  --text:    #172033;
+  --text-2:  #56635D;
+  --text-3:  #56635D;
+  --text-4:  #7B867F;
 
-  --accent:    oklch(0.52 0.16 235);
-  --accent-fg: oklch(0.99 0 0);
-  --accent-bg: oklch(0.52 0.16 235 / 0.12);
+  --accent:    #4F735D;
+  --accent-fg: #FFFFFF;
+  --accent-bg: #E5ECE7;
 
-  --ok:        oklch(0.55 0.16 158);
-  --ok-bg:     oklch(0.55 0.16 158 / 0.13);
-  --warn:      oklch(0.62 0.15 65);
-  --warn-bg:   oklch(0.62 0.15 65 / 0.13);
-  --err:       oklch(0.55 0.20 22);
-  --err-bg:    oklch(0.55 0.20 22 / 0.13);
-  --info:      oklch(0.52 0.16 235);
-  --info-bg:   oklch(0.52 0.16 235 / 0.13);
-  --violet:    oklch(0.50 0.18 300);
-  --violet-bg: oklch(0.50 0.18 300 / 0.13);
+  --ok:        #39755C;
+  --ok-bg:     color-mix(in srgb, var(--ok) 14%, transparent);
+  --warn:      #9A6B2F;
+  --warn-bg:   color-mix(in srgb, var(--warn) 14%, transparent);
+  --err:       #A94E52;
+  --err-bg:    color-mix(in srgb, var(--err) 14%, transparent);
+  --info:      #496F8F;
+  --info-bg:   color-mix(in srgb, var(--info) 14%, transparent);
+  --violet:    #7A5C85;
+  --violet-bg: color-mix(in srgb, var(--violet) 14%, transparent);
 
-  --p-input:          oklch(0.52 0.13 220);
-  --p-output:         oklch(0.48 0.16 290);
+  --p-input:          #496F8F;
+  --p-output:         #7A5C85;
 
   --shadow-sm:  0 1px 0 oklch(0 0 0 / 0.04);
   --shadow-md:  0 6px 24px -10px oklch(0 0 0 / 0.16), 0 1px 0 oklch(0 0 0 / 0.04);
@@ -98,6 +101,24 @@
 }
 
 @theme inline {
+  /* Shared controls use the same palette as the console-specific tokens. */
+  --color-background: var(--bg);
+  --color-foreground: var(--text);
+  --color-card: var(--bg-1);
+  --color-card-foreground: var(--text);
+  --color-popover: var(--bg-1);
+  --color-popover-foreground: var(--text);
+  --color-primary: var(--accent);
+  --color-primary-foreground: var(--accent-fg);
+  --color-secondary: var(--bg-2);
+  --color-secondary-foreground: var(--text);
+  --color-muted: var(--bg-2);
+  --color-muted-foreground: var(--text-3);
+  --color-accent-foreground: var(--accent-fg);
+  --color-destructive: var(--err);
+  --color-input: var(--border);
+  --color-ring: var(--accent);
+
   --color-bg:             var(--bg);
   --color-bg-1:           var(--bg-1);
   --color-bg-2:           var(--bg-2);

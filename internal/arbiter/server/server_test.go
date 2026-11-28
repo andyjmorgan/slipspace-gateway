@@ -212,3 +212,17 @@ func TestHTTPServer_Wires(t *testing.T) {
 		t.Error("ReadHeaderTimeout not set")
 	}
 }
+
+func TestRetiredRoutingEndpointsNotFound(t *testing.T) {
+	s := newTestServer(t, nil)
+	for _, path := range []string{"/api/v1/advise/route", "/api/v1/advise/audit", "/api/v1/advise/audit/savings"} {
+		for _, method := range []string{http.MethodGet, http.MethodPost} {
+			r := httptest.NewRequest(method, path, nil)
+			w := httptest.NewRecorder()
+			s.Handler().ServeHTTP(w, r)
+			if w.Code != http.StatusNotFound {
+				t.Errorf("%s %s = %d, want 404", method, path, w.Code)
+			}
+		}
+	}
+}

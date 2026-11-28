@@ -78,12 +78,11 @@ func TestHandleSettings_RequiresAuth(t *testing.T) {
 }
 
 func TestHandleSettings_OmittedWhenUnset(t *testing.T) {
-	// No WithAppliedConfig -> route not registered -> falls through to the SPA
-	// shell (200 from the catch-all), never the JSON settings body.
+	// No applied config means the API is absent.
 	hash, _ := bcrypt.GenerateFromPassword([]byte("hunter2"), bcrypt.MinCost)
 	h := New(config.Console{Username: "admin", PasswordHash: string(hash)}, stubPinger{}, &fakeQueries{}, nil, config.DefaultSpanFieldMaxBytes, discardLogger()).Handler()
 	resp := get(t, h, "/api/v1/settings", true)
-	if resp.Code != http.StatusOK {
+	if resp.Code != http.StatusNotFound {
 		t.Fatalf("status = %d", resp.Code)
 	}
 	if strings.Contains(resp.Body.String(), "\"config\"") {

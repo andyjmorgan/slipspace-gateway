@@ -168,3 +168,23 @@ test("no recorded target falls back to the dashboard", async () => {
   await page.waitForURL((u) => u.pathname === "/")
   await page.context().close()
 })
+
+test("session navigation omits retired routing in both themes", async () => {
+  const page = await newPage()
+  await page.goto(`${baseURL}/sessions/${SID}`)
+  await signIn(page, "operator", "correct")
+  await page.waitForURL((u) => u.pathname === `/sessions/${SID}`)
+  await page.getByRole("link", { name: "Sessions", exact: true }).waitFor()
+  assert.equal(await page.getByRole("link", { name: /Downranked|Judgements/ }).count(), 0)
+  assert.equal(await page.getByText("Agent Routing", { exact: true }).count(), 0)
+  await page.waitForLoadState("networkidle")
+  for (const theme of ["dark", "light"]) {
+    assert.equal(await page.locator("html").evaluate((el, name) => el.classList.contains(name), theme), true)
+    await page.evaluate(() => document.fonts.ready)
+    if (process.env.E2E_SCREENSHOT_DIR) {
+      await page.screenshot({ path: resolve(process.env.E2E_SCREENSHOT_DIR, `arbiter-${theme}.png`), animations: "disabled" })
+    }
+    await page.getByRole("button", { name: "Toggle theme" }).click()
+  }
+  await page.context().close()
+})

@@ -26,7 +26,7 @@ Fetch via:
 The notes you'll reference most often:
 
 - **Module Layout** — directory tree, rationale
-- **Configuration Schema** — full YAML shape of the top-level blocks (`providers`, `groups`, `configurations`, `api_keys`, `rules`, `connectors`, `admin`, `telemetry`, `pricing`, `advisors`); the loader merges any `*.yaml` in the config dir (conventionally `providers.yaml` / `policy.yaml` / `admin.yaml`)
+- **Configuration Schema** — full YAML shape of the top-level blocks (`providers`, `groups`, `configurations`, `api_keys`, `rules`, `connectors`, `admin`, `telemetry`, `pricing`); the loader merges any `*.yaml` in the config dir (conventionally `providers.yaml` / `policy.yaml` / `admin.yaml`)
 - **Pipeline + Middleware** — the typed-message channel pattern
 - **Provider Models + DynamicProperties (load-bearing)** — unknown-field preservation, polymorphic content
 - **Rule Schema** — conditions, actions, evaluator algorithm
@@ -150,10 +150,10 @@ Verification bar for `web/` PRs: `npx tsc --noEmit`, eslint clean on touched fil
 Flat layout: public packages at the repo root, private under `internal/` (compiler-enforced privacy). Full tree + rationale is in the *Module Layout* design note. The load-bearing split:
 
 - `cmd/` — `gateway` (data plane), `arbiter` (the Arbiter service — central telemetry + security convergence), `cli`, `mockllm`. One binary per dir.
-- `internal/` — engines: `proxy` (includes the ReverseProxy-based forwarder, `forwarder.go`), `pipeline`, `middleware/{auth,bodycapture,rules,resilience,guardrails,sseframe,genaiattr,tokens}`, `config`, `selection` (v2 routing/binding resolution — replaced the old `keys`/`routing` packages in PR #150), `spool`, `connector`, `observability`, `server`, plus `admin`, `agentroute`, `arbiter`, `bodypatch`, `contentredact`, `headers`, `httperr`, `pricing`, `safego`, `translate`, `version`.
+- `internal/` — engines: `proxy` (includes the ReverseProxy-based forwarder, `forwarder.go`), `pipeline`, `middleware/{auth,bodycapture,rules,resilience,guardrails,sseframe,genaiattr,tokens}`, `config`, `selection` (v2 routing/binding resolution — replaced the old `keys`/`routing` packages in PR #150), `spool`, `connector`, `observability`, `server`, plus `admin`, `arbiter`, `bodypatch`, `contentredact`, `headers`, `httperr`, `pricing`, `safego`, `translate`, `version`.
 - `protocols/` (PUBLIC) — on-the-wire models, one per protocol a provider speaks: `openai/{chat,responses,models}`, `anthropic/{messages,models}`, `gemini/{content,models}`.
 - `models/` (PUBLIC) — shared multimodal types + `dynamic.go` (`DynamicProperties`).
-- `contracts/` (PUBLIC) — control-plane schemas: `config`, `rules`, `resilience`, `connector`, `admin`, `advise`, `events`.
+- `contracts/` (PUBLIC) — control-plane schemas: `config`, `rules`, `resilience`, `connector`, `admin`, `events`.
 - `web/` SPA source, `deploy/{docker,compose,quickstart,detectors}`, `test/{e2e,fixtures,python,smoke}`, `.github/workflows/`.
 
 ### Layout rules
@@ -166,11 +166,11 @@ Flat layout: public packages at the repo root, private under `internal/` (compil
 
 - YAML directory at `SLIPSPACE_CONFIG_DIR` (default `/etc/slipspace/`)
 - Loader scans all `*.yaml`, merges by top-level key, errors on duplicate keys
-- Top-level keys: `providers`, `groups`, `configurations`, `api_keys`, `rules`, `connectors`, `advisors`, `admin`, `telemetry`, `pricing` (the per-request USD rate card block added with cost costing in v2.1.0; see `internal/config/loader.go` `keyPricing`)
+- Top-level keys: `providers`, `groups`, `configurations`, `api_keys`, `rules`, `connectors`, `admin`, `telemetry`, `pricing` (the per-request USD rate card block added with cost costing in v2.1.0; see `internal/config/loader.go` `keyPricing`)
 - **File contents are trusted** (mounted from k8s Secrets or filesystem-permissioned). No `${VAR}` or `env:` syntax inside YAML. Only file paths are env-overridable.
 - API keys are flat references to named Configurations. Configurations carry rules + resilience + default upstream credentials.
 - Two auth modes (see *Authentication & Auth Modes* note) — passthrough wins whenever a selector header (`X-Slipspace-Identity`, preferred, or the deprecated `X-Slipspace-Configuration`) is present alongside a SlipSpace-issued bearer; the bearer is then never looked up as a managed key.
-- **Config edits via the admin write API apply live** — rules, providers, groups, configurations, api-keys, and connectors all have CRUD endpoints under `/admin/api/v1/config/...` that clone the snapshot, validate, persist back to each block's source file (`config.WriteConfig` routes to the block's `SourceFiles` origin, not a fixed `policy.yaml`), then publish through `config.Store.Replace` — no restart. The data plane reads each request's snapshot atomically, so mid-flight requests see either the pre-swap or post-swap config, never a torn mix. Connector writes also reconcile the runtime sinks: a `config.Store` subscriber (`cmd/gateway/sinks.go`) registers a spool track / webhook pusher for a created connector, stops it for a deleted one, and swaps it (unregister-then-register, same name, backlog kept on disk) for an edited one; a sink that fails to build is logged and its records are counted (`gateway.spool.dropped.total{reason=no_track}`, `gateway.telemetry.push.dropped.total{reason=no_sink}`), never silently dropped. Direct YAML file edits on disk and the `admin`, `telemetry`, `pricing` and `advisors` blocks (none of which have write endpoints) still require a process restart. Automatic `fsnotify`-based reload for that path is still unimplemented (no fsnotify dependency exists) — it remains a backlog item, not a shipped v1.2 feature.
+- **Config edits via the admin write API apply live** — rules, providers, groups, configurations, api-keys, and connectors all have CRUD endpoints under `/admin/api/v1/config/...` that clone the snapshot, validate, persist back to each block's source file (`config.WriteConfig` routes to the block's `SourceFiles` origin, not a fixed `policy.yaml`), then publish through `config.Store.Replace` — no restart. The data plane reads each request's snapshot atomically, so mid-flight requests see either the pre-swap or post-swap config, never a torn mix. Connector writes also reconcile the runtime sinks: a `config.Store` subscriber (`cmd/gateway/sinks.go`) registers a spool track / webhook pusher for a created connector, stops it for a deleted one, and swaps it (unregister-then-register, same name, backlog kept on disk) for an edited one; a sink that fails to build is logged and its records are counted (`gateway.spool.dropped.total{reason=no_track}`, `gateway.telemetry.push.dropped.total{reason=no_sink}`), never silently dropped. Direct YAML file edits on disk and the `admin`, `telemetry`, `pricing` blocks (none of which have write endpoints) still require a process restart. Automatic `fsnotify`-based reload for that path is still unimplemented (no fsnotify dependency exists) — it remains a backlog item, not a shipped v1.2 feature.
 
 ## Testing requirements
 

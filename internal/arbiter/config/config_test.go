@@ -202,3 +202,9 @@ gateways:
 		})
 	}
 }
+
+func TestLoad_RejectsRetiredRoutingConfig(t *testing.T) {
+	if _, err := Load(writeConfig(t, validBody+"\nadvise:\n  enabled: true\n")); err == nil {
+		t.Fatal("retired advise configuration must be removed before startup")
+	}
+}
