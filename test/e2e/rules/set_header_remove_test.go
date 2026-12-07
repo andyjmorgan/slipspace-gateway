@@ -87,3 +87,45 @@ func TestSetHeader_RemoveThenSet_SetWins(t *testing.T) {
 		t.Fatalf("X-Tier = %q, want gateway-assigned (Set after Remove must win)", got)
 	}
 }
+
+// TestSetHeader_RemoveWildcardStripsPrefixFamily proves, through the real
+// binary, that a trailing-"*" Remove strips every inbound header with that
+// prefix. The motivating case: requests arriving via a Cloudflare tunnel
+// carry Cf-* edge headers, and a Cloudflare-fronted upstream (chatgpt.com)
+// rejects them with a 403 block page.
+func TestSetHeader_RemoveWildcardStripsPrefixFamily(t *testing.T) {
+	t.Parallel()
+	policy := matrixPolicy(`
+  - name: strip-cloudflare-edge
+    condition:
+      type: provider
+      operator: Equals
+      expectedProvider: openai
+    actions:
+      - type: setHeader
+        headerName: Cf-*
+        headerAction: Remove
+`, "strip-cloudflare-edge")
+	h := harness.NewWithOptions(t, harness.Options{PolicyYAML: policy})
+	stageChatOK(h)
+
+	hdr := http.Header{}
+	hdr.Set("Cf-Connecting-Ip", "203.0.113.7")
+	hdr.Set("Cf-Visitor", `{"scheme":"https"}`)
+	hdr.Set("cf-warp-tag-id", "tag")
+	hdr.Set("Cfg-Unrelated", "keep")
+	fireChat(t, h, hdr)
+
+	cap := h.LastCapturedRequest()
+	if cap == nil {
+		t.Fatal("no upstream request captured")
+	}
+	for _, name := range []string{"Cf-Connecting-Ip", "Cf-Visitor", "Cf-Warp-Tag-Id"} {
+		if got, ok := cap.Headers[name]; ok || got != "" {
+			t.Errorf("%s reached upstream (%q); wildcard Remove must strip it", name, got)
+		}
+	}
+	if got := cap.Headers["Cfg-Unrelated"]; got != "keep" {
+		t.Errorf("Cfg-Unrelated = %q, want keep (prefix must not over-match)", got)
+	}
+}

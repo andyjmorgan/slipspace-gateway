@@ -442,7 +442,7 @@ Mutates an outgoing HTTP header on the upstream request. Non-terminating.
 | Field | YAML | JSON | Required | Notes |
 |---|---|---|---|---|
 | `Type` | `type` | `type` | yes | Discriminator; must be `setHeader`. |
-| `HeaderName` | `headerName` | `header_name` | yes | Header to modify. Trimmed; empty rejected at config load. |
+| `HeaderName` | `headerName` | `header_name` | yes | Header to modify. Trimmed; empty rejected at config load. With `Remove` only, a single trailing `*` makes it a case-insensitive prefix pattern (`Cf-*`); see [Wildcard removal](#wildcard-removal). |
 | `HeaderAction` | `headerAction` | `header_action` | yes | One of `Set`, `Append`, `Prepend`, `Remove` (case-sensitive); anything else is rejected at config load. |
 | `HeaderValue` | `headerValue` | `header_value` | conditional | Required for `Set`, `Append`, `Prepend`. Ignored for `Remove`. |
 
@@ -463,6 +463,21 @@ Mutates an outgoing HTTP header on the upstream request. Non-terminating.
 - **Append/Prepend create the header when missing.** The .NET behaviour of "silently no-op on Append-to-missing" was a footgun; SlipSpace creates the header instead so the action's intent always lands.
 - **`Remove` strips inbound client headers.** `applyStateOverlays` appends `state.DropHeaders` to `proxy.Destination.DropHeaders`, which the forwarder applies *before* `OutgoingHeaders`. So `Remove` reaches the header the client sent, not just a value an earlier rule wrote — and a later `Set` / `Append` / `Prepend` of the same name in the same request un-records the removal and wins on the wire.
 - **Rules win the last word on the wire.** `buildDestination` seeds the destination's headers first — the provider's required headers (e.g. `anthropic-version`) and the resolved credential header — and `applyStateOverlays` ([`cmd/gateway/pipeline.go`](../cmd/gateway/pipeline.go) lines 321-326) then overlays `state.OutgoingHeaders` last, deleting and re-adding each named header. A `setHeader` therefore overrides a provider-required header (or even the credential header) of the same name. Use that deliberately; an accidental `setHeader Authorization: …` will clobber the minted credential for the request.
+
+### Wildcard removal
+
+`headerName` may end in a single `*` when `headerAction` is `Remove`. The prefix before the `*` is matched case-insensitively against every header on the outgoing request, and each match is stripped — both inbound client headers and values an earlier rule wrote. Config load rejects a bare `*` (it would strip the credential), a `*` anywhere but the end, and a wildcard on `Set` / `Append` / `Prepend` (they need one concrete header to write), each with `rules.ErrInvalidActionField`. A later concrete `Set` of a matching name still wins on the wire, because the forwarder applies drops before `OutgoingHeaders`; a pattern never strips the credential header the destination builder mints.
+
+Motivating case: a gateway reached through a Cloudflare tunnel receives Cloudflare's edge headers (`Cf-Connecting-Ip`, `Cf-Visitor`, `Cf-Warp-Tag-Id`, `Cf-Ray`, …). Forwarded to an upstream that is itself behind Cloudflare (the ChatGPT Codex backend), they draw a `403` HTML block page. One rule strips the whole family:
+
+```yaml
+- type: setHeader
+  headerName: Cf-*
+  headerAction: Remove
+- type: setHeader
+  headerName: Cdn-Loop
+  headerAction: Remove
+```
 
 ### Worked example — propagate a tenant tier downstream
 

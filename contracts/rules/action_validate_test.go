@@ -54,6 +54,11 @@ func TestActionValidate_LoadTimeHooks(t *testing.T) {
 		{"setHeader missing action", "  - type: setHeader\n    headerName: X-A\n", rules.ErrInvalidActionField},
 		{"setHeader lowercase action", "  - type: setHeader\n    headerName: X-A\n    headerAction: set\n", rules.ErrInvalidActionField},
 		{"setHeader unknown action", "  - type: setHeader\n    headerName: X-A\n    headerAction: Toggle\n", rules.ErrInvalidActionField},
+		{"setHeader Remove wildcard ok", "  - type: setHeader\n    headerName: Cf-*\n    headerAction: Remove\n", nil},
+		{"setHeader Set wildcard rejected", "  - type: setHeader\n    headerName: Cf-*\n    headerAction: Set\n    headerValue: v\n", rules.ErrInvalidActionField},
+		{"setHeader Append wildcard rejected", "  - type: setHeader\n    headerName: Cf-*\n    headerAction: Append\n    headerValue: v\n", rules.ErrInvalidActionField},
+		{"setHeader bare wildcard rejected", "  - type: setHeader\n    headerName: \"*\"\n    headerAction: Remove\n", rules.ErrInvalidActionField},
+		{"setHeader mid wildcard rejected", "  - type: setHeader\n    headerName: Cf-*-Ip\n    headerAction: Remove\n", rules.ErrInvalidActionField},
 
 		// appendQueryString
 		{"appendQueryString ok", "  - type: appendQueryString\n    key: api-version\n    value: \"2024-02-01\"\n", nil},

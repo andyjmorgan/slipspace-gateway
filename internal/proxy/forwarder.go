@@ -132,7 +132,9 @@ type Destination struct {
 
 	// DropHeaders are extra header names removed from the outgoing
 	// request, in addition to alwaysDropHeaders. Applied before
-	// OutgoingHeaders, so any key in both still ends up set.
+	// OutgoingHeaders, so any key in both still ends up set. An entry
+	// ending in "*" is a case-insensitive prefix pattern (headers.IsPattern)
+	// and strips every matching inbound header.
 	DropHeaders []string
 }
 
@@ -307,6 +309,15 @@ func (f *Forwarder) Forward(ctx context.Context, w http.ResponseWriter, req *htt
 
 			var dropped []string
 			for _, h := range dropHeaders {
+				if headers.IsPattern(h) {
+					for k := range pr.Out.Header {
+						if headers.Matches(h, k) {
+							delete(pr.Out.Header, k)
+							dropped = append(dropped, k)
+						}
+					}
+					continue
+				}
 				if pr.Out.Header.Get(h) != "" {
 					pr.Out.Header.Del(h)
 					dropped = append(dropped, h)

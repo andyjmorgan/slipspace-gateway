@@ -8,6 +8,7 @@ import (
 
 	contractsrules "github.com/andyjmorgan/slipspace-gateway/contracts/rules"
 	"github.com/andyjmorgan/slipspace-gateway/internal/bodypatch"
+	"github.com/andyjmorgan/slipspace-gateway/internal/headers"
 	"github.com/andyjmorgan/slipspace-gateway/protocols/anthropic/messages"
 	"github.com/andyjmorgan/slipspace-gateway/protocols/gemini/content"
 	openaichat "github.com/andyjmorgan/slipspace-gateway/protocols/openai/chat"
@@ -216,6 +217,12 @@ func applyChangeApiKey(a contractsrules.ChangeApiKeyAction, state *MutableState)
 // forwarder also strips the header the client sent (issue #564). The
 // value-writing ops un-record the name, so Remove-then-Set in one request
 // nets out to "set".
+//
+// A Remove name ending in "*" is a prefix pattern ("Cf-*"): it deletes
+// every matching rule-written value and records the pattern itself on
+// DropHeaders, which the forwarder expands against the inbound headers.
+// A later Set of a concrete matching name still wins on the wire, because
+// the forwarder applies drops before OutgoingHeaders.
 func applySetHeader(a contractsrules.SetHeaderAction, state *MutableState) (contractsrules.Outcome, error) {
 	name := strings.TrimSpace(a.HeaderName)
 	if name == "" {
@@ -230,7 +237,15 @@ func applySetHeader(a contractsrules.SetHeaderAction, state *MutableState) (cont
 		state.UndropHeader(name)
 		state.OutgoingHeaders.Set(name, a.HeaderValue)
 	case contractsrules.HeaderRemove:
-		state.OutgoingHeaders.Del(name)
+		if headers.IsPattern(name) {
+			for k := range state.OutgoingHeaders {
+				if headers.Matches(name, k) {
+					delete(state.OutgoingHeaders, k)
+				}
+			}
+		} else {
+			state.OutgoingHeaders.Del(name)
+		}
 		state.DropHeader(name)
 	case contractsrules.HeaderAppend:
 		state.UndropHeader(name)
