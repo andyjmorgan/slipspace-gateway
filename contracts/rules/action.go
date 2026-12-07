@@ -268,7 +268,9 @@ type SetHeaderAction struct {
 	// Type is the polymorphic discriminator; always "setHeader".
 	Type string `yaml:"type" json:"type"`
 
-	// HeaderName is the header to modify on the outgoing request.
+	// HeaderName is the header to modify on the outgoing request. With
+	// HeaderRemove it may end in a single "*" to strip every header with
+	// that prefix (case-insensitive), e.g. "Cf-*".
 	HeaderName string `yaml:"headerName" json:"header_name"`
 
 	// HeaderAction selects how HeaderValue is applied — Set, Append,
@@ -304,10 +306,31 @@ func (a *SetHeaderAction) validate() error {
 	}
 	switch a.HeaderAction {
 	case HeaderSet, HeaderAppend, HeaderPrepend, HeaderRemove:
-		return nil
 	default:
 		return fmt.Errorf("%s: headerAction: %w: %q", a.ActionType(), ErrInvalidActionField, a.HeaderAction)
 	}
+	return a.validateWildcard()
+}
+
+// validateWildcard enforces the headerName wildcard shape. A single
+// trailing "*" turns the name into a prefix pattern ("Cf-*"), accepted only
+// with Remove: Set / Append / Prepend need one concrete header to write.
+// A bare "*" and a "*" anywhere but the end are rejected — the former would
+// strip every header including the minted credential, the latter is not a
+// supported pattern shape.
+func (a *SetHeaderAction) validateWildcard() error {
+	name := strings.TrimSpace(a.HeaderName)
+	idx := strings.Index(name, "*")
+	if idx < 0 {
+		return nil
+	}
+	if name == "*" || idx != len(name)-1 {
+		return fmt.Errorf("%s: headerName: %w: %q: wildcard must be a single trailing '*' after a non-empty prefix", a.ActionType(), ErrInvalidActionField, a.HeaderName)
+	}
+	if a.HeaderAction != HeaderRemove {
+		return fmt.Errorf("%s: headerName: %w: %q: wildcard names are only valid with headerAction Remove", a.ActionType(), ErrInvalidActionField, a.HeaderName)
+	}
+	return nil
 }
 
 // AppendQueryStringAction appends a query-string parameter to the outgoing

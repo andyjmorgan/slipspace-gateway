@@ -95,3 +95,41 @@ func TestMutableState_DropHeader_NilAndEmpty(t *testing.T) {
 		t.Fatalf("DropHeaders = %v, want empty", s.DropHeaders)
 	}
 }
+
+// TestApplySetHeader_RemoveWildcard: a trailing-"*" Remove records the
+// pattern itself (the forwarder expands it against inbound headers) and
+// clears every matching rule-written value, leaving non-matching ones.
+func TestApplySetHeader_RemoveWildcard(t *testing.T) {
+	t.Parallel()
+
+	t.Run("records pattern and clears matching values", func(t *testing.T) {
+		t.Parallel()
+		s := freshState(t)
+		setHeader(t, s, "Cf-Ray", contractsrules.HeaderSet, "r")
+		setHeader(t, s, "Cf-Visitor", contractsrules.HeaderSet, "v")
+		setHeader(t, s, "X-Keep", contractsrules.HeaderSet, "k")
+		setHeader(t, s, "cf-*", contractsrules.HeaderRemove, "")
+		if len(s.DropHeaders) != 1 || s.DropHeaders[0] != "Cf-*" {
+			t.Fatalf("DropHeaders = %v, want [Cf-*]", s.DropHeaders)
+		}
+		if s.OutgoingHeaders.Get("Cf-Ray") != "" || s.OutgoingHeaders.Get("Cf-Visitor") != "" {
+			t.Fatalf("matching rule-written values survived: %v", s.OutgoingHeaders)
+		}
+		if got := s.OutgoingHeaders.Get("X-Keep"); got != "k" {
+			t.Fatalf("X-Keep = %q, want k", got)
+		}
+	})
+
+	t.Run("later concrete Set keeps the pattern drop", func(t *testing.T) {
+		t.Parallel()
+		s := freshState(t)
+		setHeader(t, s, "Cf-*", contractsrules.HeaderRemove, "")
+		setHeader(t, s, "Cf-Ray", contractsrules.HeaderSet, "mine")
+		if len(s.DropHeaders) != 1 || s.DropHeaders[0] != "Cf-*" {
+			t.Fatalf("DropHeaders = %v, want [Cf-*]", s.DropHeaders)
+		}
+		if got := s.OutgoingHeaders.Get("Cf-Ray"); got != "mine" {
+			t.Fatalf("Cf-Ray = %q, want mine", got)
+		}
+	})
+}
