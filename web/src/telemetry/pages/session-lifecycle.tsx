@@ -35,6 +35,17 @@ import {
 } from "../components/span-inspector-panes"
 import { InspectorBody, type InspectorTab, type SpanClock } from "../components/inspector-body"
 import { loadVerdict } from "@/lib/verdict"
+import {
+  buildScale,
+  buildTicks,
+  findBreaks,
+  fmtDay,
+  fmtIdle,
+  layoutBreakLabels,
+  sameLocalDay,
+  type AxisTick,
+  type BrokenScale,
+} from "@/lib/timeline-scale"
 
 // SessionLifecyclePage renders THE session view — the lifecycle dashboard
 // derived from a SessionSpansDTO (GET /api/v1/sessions/{id}/spans): stat
@@ -1132,6 +1143,105 @@ const MINI_H = 58
 const MINI_AXIS = 18
 const MIN_PLOT_W = 1000
 
+// Multi-day sessions get a second axis row for dates, and sessions with idle
+// breaks a caption row under the lanes.
+const DATE_ROW_H = 14
+const BREAK_ROW_H = 14
+const AXIS_FONT_PX = 10.5
+const MINI_FONT_PX = 10
+
+// monoMeasure returns a text-width function for the mono font at a size. It
+// measures on a canvas, and never reports less than the 0.6em advance IBM
+// Plex Mono has, so a width taken before the web font loads is still safe.
+let measureCtx: CanvasRenderingContext2D | null | undefined
+function monoMeasure(px: number): (text: string) => number {
+  if (measureCtx === undefined) measureCtx = document.createElement("canvas").getContext("2d")
+  const ctx = measureCtx
+  const family = getComputedStyle(document.documentElement).getPropertyValue("--font-mono").trim() || "monospace"
+  return (text) => {
+    const est = text.length * px * 0.6
+    if (!ctx) return est
+    ctx.font = `${px}px ${family}`
+    return Math.max(est, ctx.measureText(text).width)
+  }
+}
+
+// zigzag is a vertical torn-edge path at x, from y0 to y1.
+function zigzag(x: number, y0: number, y1: number): string {
+  let d = `M${x} ${y0}`
+  let side = 1
+  for (let y = y0 + 4; y < y1; y += 4) {
+    d += `L${x + side * 1.5} ${y}`
+    side = -side
+  }
+  return d + `L${x} ${y1}`
+}
+
+// IdleBreaks draws the scale's idle breaks as torn-edge bands from y0 to y1
+// (a single torn line once they get narrow): the band blanks whatever runs
+// under it, and its title names the stretch of time it skips.
+function IdleBreaks({ scale, y0, y1, t0ms }: { scale: BrokenScale; y0: number; y1: number; t0ms: number }) {
+  return (
+    <>
+      {scale.segments.map((s) => {
+        if (s.kind !== "break" || !s.gap) return null
+        const from = t0ms + s.gap.t0 * 1000
+        const to = t0ms + s.gap.t1 * 1000
+        return (
+          <g key={`br-${s.gap.t0}`} data-idle-break>
+            <title>{`idle ${fmtIdle(s.gap.t1 - s.gap.t0)} · ${fmtDay(from)} ${clockAt(from, 0)} → ${fmtDay(to)} ${clockAt(to, 0)}`}</title>
+            <rect x={s.x0} y={y0} width={s.x1 - s.x0} height={y1 - y0} style={{ fill: "var(--bg-1)" }} />
+            {(s.x1 - s.x0 >= 8 ? [s.x0 + 0.5, s.x1 - 0.5] : [(s.x0 + s.x1) / 2]).map((x) => (
+              <path key={x} d={zigzag(x, y0, y1)} fill="none" style={{ stroke: "var(--text-4)" }} strokeWidth={1} opacity={0.5} />
+            ))}
+          </g>
+        )
+      })}
+    </>
+  )
+}
+
+// AxisTicks draws a time axis: a dashed or solid gridline per round tick from
+// lineY0 to lineY1, its label on the row at labelY, and the date above it
+// where a new day starts.
+function AxisTicks({
+  ticks,
+  lineY0,
+  lineY1,
+  labelY,
+  fontPx,
+  dash,
+}: {
+  ticks: AxisTick[]
+  lineY0: number
+  lineY1: number
+  labelY: number
+  fontPx: number
+  dash?: string
+}) {
+  return (
+    <>
+      {ticks.map((k) => (
+        <g key={`${k.anchor ? "a" : "t"}-${k.t}`}>
+          {!k.anchor && (
+            <line x1={k.x} y1={lineY0} x2={k.x} y2={lineY1} style={{ stroke: "var(--border)" }} strokeWidth={dash ? 1 : 0.75} strokeDasharray={dash} />
+          )}
+          {k.label != null && (
+            <text data-axis-label x={k.lx} y={labelY} textAnchor="middle" style={{ fill: "var(--text-4)", font: `${fontPx}px var(--font-mono)` }}>
+              {k.label}
+            </text>
+          )}
+          {k.date != null && (
+            <text data-axis-label x={k.lx} y={labelY - DATE_ROW_H} textAnchor="middle" style={{ fill: "var(--text-3)", font: `600 ${fontPx}px var(--font-mono)` }}>
+              {k.date}
+            </text>
+          )}
+        </g>
+      ))}
+    </>
+  )
+}
+
 // MODAL_FOCUSABLE selects the tabbable descendants the span-modal focus trap
 // cycles through.
 const MODAL_FOCUSABLE =
@@ -1143,7 +1253,7 @@ type DragState =
   | { mode: "new"; anchorT: number }
   | { mode: "l" }
   | { mode: "r" }
-  | { mode: "move"; offT: number; w: number }
+  | { mode: "move"; offPx: number; wPx: number }
 
 function TimelinePanel({
   vm,
@@ -1198,17 +1308,33 @@ function TimelinePanel({
   const chartRef = useRef<SVGSVGElement>(null)
 
   const full = d0 <= 0.5 && d1 >= vm.dur - 0.5
-  const span = Math.max(1, d1 - d0)
 
-  // mx maps full-session time → minimap x; xz maps time → chart x within the
-  // current slice.
-  const mx = useCallback((t: number) => GEO.l + (t / vm.dur) * plotW, [vm.dur, plotW])
-  const mt = useCallback(
-    (px: number) => Math.max(0, Math.min(vm.dur, ((px - GEO.l) / plotW) * vm.dur)),
-    [vm.dur, plotW],
+  // Idle breaks: the stretches where no conversation has a request in flight
+  // and which are long enough to collapse (see findBreaks). Both scales below
+  // draw each as a fixed-width break, so activity gets the width instead.
+  const breaks = useMemo(() => findBreaks(vm.spans.map((s) => ({ t0: s.t, t1: s.tEnd }))), [vm])
+  // The layout rows are sized per session, not per slice, so slicing never
+  // makes the chart jump.
+  const multiDay = !sameLocalDay(vm.t0ms, vm.t0ms + vm.dur * 1000)
+  const top = GEO.t + (multiDay ? DATE_ROW_H : 0)
+  const miniAxis = MINI_AXIS + (multiDay ? DATE_ROW_H : 0)
+  const bottom = GEO.b + (breaks.length ? BREAK_ROW_H : 0)
+
+  // ms maps full-session time ↔ minimap x; zs maps time ↔ chart x within the
+  // current slice. Unsliced, the two are the same scale, so the minimap and
+  // the lanes line up.
+  const ms = useMemo(
+    () => buildScale({ d0: 0, d1: vm.dur, breaks, x0: GEO.l, width: plotW }),
+    [vm.dur, breaks, plotW],
   )
-  const xz = useCallback((t: number) => GEO.l + ((t - d0) / span) * plotW, [d0, span, plotW])
-  const clampX = useCallback((px: number) => Math.max(GEO.l, Math.min(w - GEO.r, px)), [w])
+  const zs = useMemo(() => buildScale({ d0, d1, breaks, x0: GEO.l, width: plotW }), [d0, d1, breaks, plotW])
+  const mx = ms.x
+  const mt = ms.t
+  const xz = zs.x
+  const scalesRef = useRef({ ms, zs })
+  useEffect(() => {
+    scalesRef.current = { ms, zs }
+  }, [ms, zs])
 
   // Brush updates are rAF-throttled: drag/wheel mousemoves coalesce to one
   // range commit (and so one lanes re-render) per frame.
@@ -1239,7 +1365,11 @@ function TimelinePanel({
     const sliced = !(r.d0 <= 0.5 && r.d1 >= vm.dur - 0.5)
     if (sliced && Math.abs(px - mx(r.d0)) < 6) dragRef.current = { mode: "l" }
     else if (sliced && Math.abs(px - mx(r.d1)) < 6) dragRef.current = { mode: "r" }
-    else if (sliced && t > r.d0 && t < r.d1) dragRef.current = { mode: "move", offT: t - r.d0, w: r.d1 - r.d0 }
+    else if (sliced && t > r.d0 && t < r.d1) {
+      // Pan in pixels, not seconds: across a break a fixed duration changes
+      // width, and the brush should stay rigid under the pointer.
+      dragRef.current = { mode: "move", offPx: px - mx(r.d0), wPx: mx(r.d1) - mx(r.d0) }
+    }
     else dragRef.current = { mode: "new", anchorT: t }
     ev.preventDefault()
   }
@@ -1248,14 +1378,15 @@ function TimelinePanel({
       const drag = dragRef.current
       const mini = miniRef.current
       if (!drag || !mini) return
-      const t = mt(ev.clientX - mini.getBoundingClientRect().left)
+      const px = ev.clientX - mini.getBoundingClientRect().left
+      const t = mt(px)
       const r = rangeRef.current
       if (drag.mode === "new") setBrush(drag.anchorT, t)
       else if (drag.mode === "l") setBrush(t, r.d1)
       else if (drag.mode === "r") setBrush(r.d0, t)
       else {
-        const s = Math.max(0, Math.min(vm.dur - drag.w, t - drag.offT))
-        setBrush(s, s + drag.w)
+        const left = Math.max(GEO.l, Math.min(GEO.l + plotW - drag.wPx, px - drag.offPx))
+        setBrush(mt(left), mt(left + drag.wPx))
       }
     }
     const onUp = () => {
@@ -1267,9 +1398,11 @@ function TimelinePanel({
       window.removeEventListener("mousemove", onMove)
       window.removeEventListener("mouseup", onUp)
     }
-  }, [mt, setBrush, vm.dur])
+  }, [mt, setBrush, plotW])
 
-  // Wheel zoom on the lanes chart, centered on the cursor. Gated behind
+  // Wheel zoom on the lanes chart, centered on the cursor. The window grows
+  // and shrinks in minimap pixels, so zooming steps over idle breaks instead
+  // of crawling through the hours they skip. Gated behind
   // Ctrl/⌘ (trackpad pinch also sets ctrlKey) so a plain wheel scrolls the
   // page through the chart instead of being trapped by zoom — otherwise the
   // tall waterfall swallows vertical scroll on long sessions. Native listener
@@ -1283,13 +1416,16 @@ function TimelinePanel({
       const px = ev.clientX - svg.getBoundingClientRect().left
       if (px < GEO.l || px > w - GEO.r) return
       const r = rangeRef.current
-      const t = r.d0 + ((px - GEO.l) / plotW) * (r.d1 - r.d0)
+      const sc = scalesRef.current
+      const pc = sc.ms.x(sc.zs.t(px))
+      const p0 = sc.ms.x(r.d0)
+      const p1 = sc.ms.x(r.d1)
       const f = ev.deltaY > 0 ? 1.25 : 0.8
-      setBrush(t - (t - r.d0) * f, t + (r.d1 - t) * f)
+      setBrush(sc.ms.t(pc - (pc - p0) * f), sc.ms.t(pc + (p1 - pc) * f))
     }
     svg.addEventListener("wheel", onWheel, { passive: false })
     return () => svg.removeEventListener("wheel", onWheel)
-  }, [w, plotW, setBrush])
+  }, [w, setBrush])
 
   // Crosshair + hover tooltip state. The bars themselves are memoized below,
   // so mousemove only re-renders the overlay — and the overlay updates are
@@ -1299,17 +1435,37 @@ function TimelinePanel({
   const [pushCross, cancelPendingCross] = useRafThrottle<number | null>(setCrossPx)
   const [pushTip, cancelPendingTip] = useRafThrottle<{ x: number; y: number; cid: string } | null>(setTip)
 
-  const chartH = GEO.t + vm.convIds.length * (LANE_H + LANE_GAP) + GEO.b
+  const chartH = top + vm.convIds.length * (LANE_H + LANE_GAP) + bottom
 
-  // Time gridlines for the current slice.
-  const ticks = useMemo(() => {
-    const steps = [1, 5, 10, 30, 60, 120, 300, 600, 1800, 3600]
-    const step = steps.find((s) => span / s <= 14) ?? 3600
-    const out: number[] = []
-    const startMs = Math.ceil((vm.t0ms + d0 * 1000) / (step * 1000)) * step * 1000
-    for (let ms = startMs; ms <= vm.t0ms + d1 * 1000; ms += step * 1000) out.push((ms - vm.t0ms) / 1000)
-    return out
-  }, [vm.t0ms, d0, d1, span])
+  // The time axis for the current slice, and the minimap's for the whole
+  // session: tick steps follow the pixels each stretch of activity has, and
+  // only labels that clear their neighbours are kept (see buildTicks).
+  const ticks = useMemo(
+    () =>
+      buildTicks(zs, {
+        t0ms: vm.t0ms,
+        measure: monoMeasure(AXIS_FONT_PX),
+        showDates: multiDay,
+        lo: GEO.l - 60,
+        hi: w - 2,
+      }),
+    [zs, vm.t0ms, multiDay, w],
+  )
+  const miniTicks = useMemo(
+    () =>
+      buildTicks(ms, {
+        t0ms: vm.t0ms,
+        measure: monoMeasure(MINI_FONT_PX),
+        showDates: multiDay,
+        lo: GEO.l - 60,
+        hi: w - 2,
+      }),
+    [ms, vm.t0ms, multiDay, w],
+  )
+  const breakLabels = useMemo(
+    () => layoutBreakLabels(zs, { measure: monoMeasure(MINI_FONT_PX), lo: GEO.l, hi: w - 2 }),
+    [zs, w],
+  )
 
   // Lanes + bars (rules 2-3): per conversation, a bar per span split at TTFC
   // (solid head, gradient streaming tail) and a hatched gap between
@@ -1324,16 +1480,20 @@ function TimelinePanel({
   // carries an SVG <title> with the run size so it still explains itself.
   const lanes = useMemo(() => {
     const MIN_BAR_PX = 1.5
-    const groups: React.ReactNode[] = []
+    // Two layers, so the idle-break bands can sit between them: over the lane
+    // stripes and gap hatching, under the request bars.
+    const under: React.ReactNode[] = []
+    const over: React.ReactNode[] = []
     vm.convIds.forEach((conv, i) => {
-      const yTop = GEO.t + i * (LANE_H + LANE_GAP)
+      const yTop = top + i * (LANE_H + LANE_GAP)
       const col = vm.colors.get(conv) ?? "var(--text-3)"
       const flow = vm.byConv.get(conv) ?? []
-      // Each lane's nodes collect into their own array so the whole lane can
+      // Each lane's nodes collect into their own arrays so the whole lane can
       // be wrapped in a <g> and dimmed when another sub-agent is focused.
       const nodes: React.ReactNode[] = []
+      const back: React.ReactNode[] = []
       if (i % 2 === 0) {
-        nodes.push(
+        back.push(
           <rect
             key={`bg-${conv}`}
             x={GEO.l}
@@ -1345,7 +1505,7 @@ function TimelinePanel({
           />,
         )
       }
-      nodes.push(
+      back.push(
         <text
           key={`lb-${conv}`}
           x={GEO.l - 12}
@@ -1385,10 +1545,10 @@ function TimelinePanel({
           // Bar outside the slice — but a gap trailing a bar that ended left
           // of the slice can still reach into view.
           if (nx && nx.t > s.tEnd && nx.t > d0 && s.tEnd < d1) {
-            const g1 = clampX(xz(s.tEnd))
-            const g2 = clampX(xz(nx.t))
+            const g1 = xz(s.tEnd)
+            const g2 = xz(nx.t)
             if (g2 - g1 >= MIN_BAR_PX) {
-              nodes.push(
+              back.push(
                 <rect
                   key={`gap-${s.cid}`}
                   x={g1}
@@ -1403,9 +1563,9 @@ function TimelinePanel({
           }
           return
         }
-        const x1 = clampX(xz(s.t))
-        const xEnd = clampX(xz(s.tEnd))
-        const gapPx = nx && nx.t > s.tEnd ? clampX(xz(nx.t)) - xEnd : 0
+        const x1 = xz(s.t)
+        const xEnd = xz(s.tEnd)
+        const gapPx = nx && nx.t > s.tEnd ? xz(nx.t) - xEnd : 0
 
         if (xEnd - x1 < MIN_BAR_PX) {
           // Sub-pixel bar: extend or start a merged run.
@@ -1420,12 +1580,12 @@ function TimelinePanel({
           // wide; sub-pixel gaps stay inside the blob.
           if (nx && nx.t > s.tEnd && nx.t > d0 && gapPx >= MIN_BAR_PX) {
             flushRun()
-            nodes.push(
+            back.push(
               <rect
                 key={`gap-${s.cid}`}
                 x={xEnd}
                 y={yTop + 7}
-                width={Math.max(1, clampX(xz(nx.t)) - xEnd)}
+                width={Math.max(1, xz(nx.t) - xEnd)}
                 height={LANE_H - 14}
                 fill="url(#lifecycle-hatch)"
                 opacity={0.55}
@@ -1437,10 +1597,10 @@ function TimelinePanel({
 
         flushRun()
         if (nx && nx.t > s.tEnd && nx.t > d0 && s.tEnd < d1) {
-          const g1 = clampX(xz(s.tEnd))
-          const g2 = clampX(xz(nx.t))
+          const g1 = xz(s.tEnd)
+          const g2 = xz(nx.t)
           if (g2 > g1) {
-            nodes.push(
+            back.push(
               <rect
                 key={`gap-${s.cid}`}
                 x={g1}
@@ -1455,7 +1615,7 @@ function TimelinePanel({
         }
         const x2 = Math.max(x1 + 2, xEnd)
         const tt = s.ttfc_ms != null ? s.ttfc_ms / 1000 : null
-        const xs = tt != null ? Math.max(x1, Math.min(x2, clampX(xz(s.t + tt)))) : x2
+        const xs = tt != null ? Math.max(x1, Math.min(x2, xz(s.t + tt))) : x2
         nodes.push(
           <rect
             key={`hd-${s.cid}`}
@@ -1500,54 +1660,32 @@ function TimelinePanel({
       // Wrap the lane and dim it when a different sub-agent is focused, so the
       // focused flow reads clearly against the rest.
       const dim = focusedConv != null && conv !== focusedConv
-      groups.push(
-        <g key={`lane-${conv}`} opacity={dim ? 0.18 : 1} style={{ transition: "opacity 120ms ease" }}>
+      const lane = { opacity: dim ? 0.18 : 1, style: { transition: "opacity 120ms ease" } }
+      under.push(
+        <g key={`lane-${conv}`} {...lane}>
+          {back}
+        </g>,
+      )
+      over.push(
+        <g key={`bars-${conv}`} {...lane}>
           {nodes}
         </g>,
       )
     })
-    return groups
-  }, [vm, dispName, d0, d1, plotW, xz, clampX, onOpen, pushTip, cancelPendingTip, focusedConv, onFocus])
+    return { under, over }
+  }, [vm, dispName, d0, d1, plotW, top, xz, onOpen, pushTip, cancelPendingTip, focusedConv, onFocus])
 
-  // Minimap content: time ticks + every span as a slim bar (main lane on
-  // top, sub-agents below), under the brush overlay. The tick step adapts to
-  // pixel density — an HH:MM label is ~36px, so steps walk a 1/2/5/10/15/30/60
-  // minute ladder until labels get >= ~64px each and stop bleeding together.
+  // Minimap content: every span as a slim bar (main lane on top, sub-agents
+  // below), under the brush overlay.
   const miniBars = useMemo(() => {
     const nodes: React.ReactNode[] = []
-    const pxPerSec = plotW / Math.max(1, vm.dur)
-    const stepS = [60, 120, 300, 600, 900, 1800, 3600].find((s) => s * pxPerSec >= 64) ?? 7200
-    const stepMs = stepS * 1000
-    for (let ms = Math.ceil(vm.t0ms / stepMs) * stepMs; ms <= vm.t0ms + vm.dur * 1000; ms += stepMs) {
-      const t = (ms - vm.t0ms) / 1000
-      nodes.push(
-        <g key={`mt-${ms}`}>
-          <line
-            x1={mx(t)}
-            y1={MINI_AXIS - 3}
-            x2={mx(t)}
-            y2={MINI_AXIS + MINI_H}
-            style={{ stroke: "var(--border)" }}
-            strokeWidth={0.75}
-          />
-          <text
-            x={mx(t)}
-            y={MINI_AXIS - 6}
-            textAnchor="middle"
-            style={{ fill: "var(--text-4)", font: "10px var(--font-mono)" }}
-          >
-            {clockAt(vm.t0ms, t).slice(0, 5)}
-          </text>
-        </g>,
-      )
-    }
     for (const s of vm.spans) {
       const isMain = s.conversation_id === vm.sid
       nodes.push(
         <rect
           key={`mb-${s.cid}`}
           x={mx(s.t)}
-          y={MINI_AXIS + (isMain ? 4 : 16)}
+          y={miniAxis + (isMain ? 4 : 16)}
           width={Math.max(1, mx(s.tEnd) - mx(s.t))}
           height={isMain ? 10 : MINI_H - 22}
           style={{ fill: vm.colors.get(s.conversation_id) ?? "var(--text-3)" }}
@@ -1556,10 +1694,15 @@ function TimelinePanel({
       )
     }
     return nodes
-  }, [vm, mx, plotW])
+  }, [vm, mx, miniAxis])
 
   const tipSpan = tip ? vm.byCid.get(tip.cid) : undefined
-  const crossT = crossPx != null ? d0 + ((crossPx - GEO.l) / plotW) * span : null
+  const crossT = crossPx != null ? zs.t(crossPx) : null
+  // Over an idle break the crosshair names the break, not an instant in it.
+  const crossBreak =
+    crossPx != null ? zs.segments.find((s) => s.kind === "break" && crossPx > s.x0 && crossPx < s.x1) : undefined
+  // stamp is a wall-clock time, with its date when the session spans days.
+  const stamp = (t: number) => (multiDay ? `${fmtDay(vm.t0ms + t * 1000)} ` : "") + clockAt(vm.t0ms, t)
 
   return (
     <div className="flex flex-col gap-2">
@@ -1575,7 +1718,7 @@ function TimelinePanel({
           <svg
             ref={miniRef}
             width={w}
-            height={MINI_H + MINI_AXIS}
+            height={MINI_H + miniAxis}
             className="block cursor-crosshair select-none"
             onMouseDown={onMiniDown}
             onDoubleClick={reset}
@@ -1583,19 +1726,21 @@ function TimelinePanel({
           >
             <rect
               x={GEO.l}
-              y={MINI_AXIS}
+              y={miniAxis}
               width={plotW}
               height={MINI_H}
               style={{ fill: "var(--bg-2)", stroke: "var(--border)" }}
             />
+            <IdleBreaks scale={ms} y0={miniAxis} y1={miniAxis + MINI_H} t0ms={vm.t0ms} />
+            <AxisTicks ticks={miniTicks} lineY0={miniAxis - 3} lineY1={miniAxis + MINI_H} labelY={miniAxis - 6} fontPx={MINI_FONT_PX} />
             {miniBars}
             {!full && (
               <g>
-                <rect x={GEO.l} y={MINI_AXIS} width={Math.max(0, mx(d0) - GEO.l)} height={MINI_H} style={{ fill: "var(--bg)" }} opacity={0.62} />
-                <rect x={mx(d1)} y={MINI_AXIS} width={Math.max(0, GEO.l + plotW - mx(d1))} height={MINI_H} style={{ fill: "var(--bg)" }} opacity={0.62} />
+                <rect x={GEO.l} y={miniAxis} width={Math.max(0, mx(d0) - GEO.l)} height={MINI_H} style={{ fill: "var(--bg)" }} opacity={0.62} />
+                <rect x={mx(d1)} y={miniAxis} width={Math.max(0, GEO.l + plotW - mx(d1))} height={MINI_H} style={{ fill: "var(--bg)" }} opacity={0.62} />
                 <rect
                   x={mx(d0)}
-                  y={MINI_AXIS}
+                  y={miniAxis}
                   width={mx(d1) - mx(d0)}
                   height={MINI_H}
                   rx={3}
@@ -1603,8 +1748,8 @@ function TimelinePanel({
                   fillOpacity={0.1}
                   strokeWidth={1.25}
                 />
-                <rect x={mx(d0) - 4.5} y={MINI_AXIS} width={9} height={MINI_H} rx={3} style={{ fill: "var(--accent)", cursor: "ew-resize" }} opacity={0.85} />
-                <rect x={mx(d1) - 4.5} y={MINI_AXIS} width={9} height={MINI_H} rx={3} style={{ fill: "var(--accent)", cursor: "ew-resize" }} opacity={0.85} />
+                <rect x={mx(d0) - 4.5} y={miniAxis} width={9} height={MINI_H} rx={3} style={{ fill: "var(--accent)", cursor: "ew-resize" }} opacity={0.85} />
+                <rect x={mx(d1) - 4.5} y={miniAxis} width={9} height={MINI_H} rx={3} style={{ fill: "var(--accent)", cursor: "ew-resize" }} opacity={0.85} />
               </g>
             )}
           </svg>
@@ -1613,8 +1758,8 @@ function TimelinePanel({
           <div className="flex justify-center items-center gap-2.5 text-[12px] text-[color:var(--text-3)]">
             <span className="mono tnum font-semibold" style={full ? undefined : { color: "var(--accent)" }}>
               {full
-                ? `${clockAt(vm.t0ms, 0)} → ${clockAt(vm.t0ms, vm.dur)} · ${fmt.uptime(vm.dur * 1000)}`
-                : `slice ${clockAt(vm.t0ms, d0)} → ${clockAt(vm.t0ms, d1)} · ${fmt.uptime((d1 - d0) * 1000)}`}
+                ? `${stamp(0)} → ${stamp(vm.dur)} · ${fmt.uptime(vm.dur * 1000)}`
+                : `slice ${stamp(d0)} → ${stamp(d1)} · ${fmt.uptime((d1 - d0) * 1000)}`}
             </span>
             {!full && (
               <button
@@ -1658,21 +1803,28 @@ function TimelinePanel({
                 </linearGradient>
               ))}
             </defs>
-            {ticks.map((t) => (
-              <g key={t}>
-                <line x1={xz(t)} y1={GEO.t - 14} x2={xz(t)} y2={chartH - GEO.b} style={{ stroke: "var(--border)" }} strokeDasharray="2 4" />
-                <text x={xz(t)} y={GEO.t - 18} textAnchor="middle" style={{ fill: "var(--text-4)", font: "10.5px var(--font-mono)" }}>
-                  {span / 14 < 60 ? clockAt(vm.t0ms, t) : clockAt(vm.t0ms, t).slice(0, 5)}
-                </text>
-              </g>
+            <AxisTicks ticks={ticks} lineY0={top - 14} lineY1={chartH - bottom} labelY={top - 18} fontPx={AXIS_FONT_PX} dash="2 4" />
+            {lanes.under}
+            <IdleBreaks scale={zs} y0={top - 8} y1={chartH - bottom} t0ms={vm.t0ms} />
+            {breakLabels.map((b) => (
+              <text
+                key={b.x}
+                data-axis-label
+                x={b.x}
+                y={chartH - GEO.b + 3}
+                textAnchor="middle"
+                style={{ fill: "var(--text-3)", font: `${MINI_FONT_PX}px var(--font-mono)` }}
+              >
+                {b.text}
+              </text>
             ))}
-            {lanes}
+            {lanes.over}
             {crossPx != null && crossT != null && (
               <g pointerEvents="none">
-                <line x1={crossPx} x2={crossPx} y1={GEO.t - 6} y2={chartH - GEO.b} style={{ stroke: "var(--accent)" }} strokeWidth={1} opacity={0.65} strokeDasharray="3 3" />
-                <rect x={Math.max(GEO.l, Math.min(w - GEO.r - 96, crossPx - 48))} y={GEO.t - 16} width={96} height={17} rx={8.5} style={{ fill: "var(--bg-2)", stroke: "var(--accent)" }} strokeWidth={0.75} />
-                <text x={Math.max(GEO.l, Math.min(w - GEO.r - 96, crossPx - 48)) + 48} y={GEO.t - 4} textAnchor="middle" style={{ fill: "var(--accent)", font: "600 10.5px var(--font-mono)" }}>
-                  {clockMsAt(vm.t0ms, crossT)}
+                <line x1={crossPx} x2={crossPx} y1={top - 6} y2={chartH - bottom} style={{ stroke: "var(--accent)" }} strokeWidth={1} opacity={0.65} strokeDasharray="3 3" />
+                <rect x={Math.max(GEO.l, Math.min(w - GEO.r - 96, crossPx - 48))} y={top - 16} width={96} height={17} rx={8.5} style={{ fill: "var(--bg-2)", stroke: "var(--accent)" }} strokeWidth={0.75} />
+                <text x={Math.max(GEO.l, Math.min(w - GEO.r - 96, crossPx - 48)) + 48} y={top - 4} textAnchor="middle" style={{ fill: "var(--accent)", font: "600 10.5px var(--font-mono)" }}>
+                  {crossBreak?.gap ? `idle ${fmtIdle(crossBreak.gap.t1 - crossBreak.gap.t0)}` : clockMsAt(vm.t0ms, crossT)}
                 </text>
               </g>
             )}
@@ -1766,7 +1918,7 @@ function TimelinePanel({
         >
           <b style={{ color: vm.colors.get(tipSpan.conversation_id) }}>{dispName(tipSpan.conversation_id)}</b>
           <div className="text-[color:var(--text-2)]">
-            {clockAt(vm.t0ms, tipSpan.t)} · {fmt.ms(tipSpan.latency_ms)} (ttfc {fmt.ms(tipSpan.ttfc_ms)}) · in{" "}
+            {stamp(tipSpan.t)} · {fmt.ms(tipSpan.latency_ms)} (ttfc {fmt.ms(tipSpan.ttfc_ms)}) · in{" "}
             {fmt.compact(tipSpan.usage.input)} → out {fmt.compact(tipSpan.usage.output)}
             {(tipSpan.usage.cost_usd ?? 0) > 0 && <> · {fmt.usd(tipSpan.usage.cost_usd)}</>}
           </div>
