@@ -326,7 +326,7 @@ export interface ConnectorBinding {
    * Operators who need a tighter per-binding cap (e.g. a webhook receiver
    * that processes deliveries synchronously) set max_body_bytes
    * explicitly. Bodies are bounded upstream regardless by the bodycapture
-   * middleware's 10 MiB inbound read limit. Negative is a config error.
+   * middleware's inbound cap (SLIPSPACE_MAX_REQUEST_BODY_BYTES). Negative is a config error.
    */
   max_body_bytes?: number /* int */;
   /**

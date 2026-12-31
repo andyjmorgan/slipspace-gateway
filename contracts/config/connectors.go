@@ -15,8 +15,8 @@ const (
 
 // DefaultMaxBodyBytes is the body cap applied to a binding whose
 // MaxBodyBytes is nil (unset). Zero means no cap, for every connector type:
-// an unset binding captures the full body. The inbound bodycapture buffer
-// ([internal/middleware/bodycapture].MaxBodyBytes) already bounds what any
+// an unset binding captures the full body. The inbound request cap
+// (SLIPSPACE_MAX_REQUEST_BODY_BYTES) already bounds the request body any
 // connector can ever see, so there is no per-type default truncation — a
 // previous 1 MiB webhook default silently dropped large request bodies
 // (e.g. long-context model calls) from webhook deliveries, which is exactly
@@ -254,7 +254,7 @@ type ConnectorBinding struct {
 	// Operators who need a tighter per-binding cap (e.g. a webhook receiver
 	// that processes deliveries synchronously) set max_body_bytes
 	// explicitly. Bodies are bounded upstream regardless by the bodycapture
-	// middleware's 10 MiB inbound read limit. Negative is a config error.
+	// middleware's inbound cap (SLIPSPACE_MAX_REQUEST_BODY_BYTES). Negative is a config error.
 	MaxBodyBytes *int `yaml:"max_body_bytes,omitempty" json:"max_body_bytes,omitempty"`
 
 	// OversizeBehaviour is "metadata_only" (default) or "drop_record".

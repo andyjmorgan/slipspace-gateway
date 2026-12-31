@@ -18,6 +18,7 @@ import (
 	cc "github.com/andyjmorgan/slipspace-gateway/contracts/connector"
 	"github.com/andyjmorgan/slipspace-gateway/internal/arbiter/config"
 	"github.com/andyjmorgan/slipspace-gateway/internal/arbiter/registry"
+	gwconfig "github.com/andyjmorgan/slipspace-gateway/internal/config"
 )
 
 // recordStore captures the verbatim blob the Record handler upserts (no DB).
@@ -207,5 +208,23 @@ func TestRecord_StoreError(t *testing.T) {
 	body := recordJSON(t, sampleRecord())
 	if resp := post(t, h, "gw-a", sign("secret-a", body), body); resp.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want 500", resp.Code)
+	}
+}
+
+// TestRecord_AcceptsMaxDefaultGatewayBodies proves a record carrying the
+// largest request and response a default-configured gateway captures is
+// stored. A lower ingest cap would lose exactly the records of the largest
+// requests.
+func TestRecord_AcceptsMaxDefaultGatewayBodies(t *testing.T) {
+	st := &recordStore{}
+	h := NewRecordHandler(testReg(), st, discard())
+	rec := sampleRecord()
+	rec.Request.Body = json.RawMessage(`"` + strings.Repeat("a", gwconfig.DefaultMaxRequestBodyBytes-2) + `"`)
+	rec.Response.Body = json.RawMessage(`"` + strings.Repeat("a", gwconfig.DefaultAdminLiveFeedBodyMaxBytes-2) + `"`)
+	rec.Response.Assembled = rec.Response.Body
+	body := recordJSON(t, rec)
+	resp := post(t, h, "gw-a", sign("secret-a", body), body)
+	if resp.Code != http.StatusOK || st.stored != 1 {
+		t.Fatalf("status = %d stored = %d, want 200 and 1", resp.Code, st.stored)
 	}
 }

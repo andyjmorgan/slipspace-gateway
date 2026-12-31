@@ -48,6 +48,7 @@ func buildDataPlaneHandler(
 	errs *httperr.Writer,
 	redactor *headers.Redactor,
 	externalURL string,
+	bodyLimits bodycapture.Limits,
 	_ *slog.Logger,
 ) http.Handler {
 	h := buildFinalHandler(store, forwarder, errs)
@@ -56,7 +57,7 @@ func buildDataPlaneHandler(
 	h = resiliencemw.HTTPHandler(nil, breakers, meters, h)
 	h = rules.HTTPHandler(evaluator, nil, observerFactory, h)
 	h = selectionMiddleware(store, errs, h)
-	h = bodycapture.HTTPHandler(kindFromProtocol, redactor, completionCheckpoint(h))
+	h = bodycapture.HTTPHandler(kindFromProtocol, redactor, bodyLimits, completionCheckpoint(h))
 	h = auth.HTTPHandler(resolver, completionCheckpoint(h))
 	h = protocolMiddleware(completionCheckpoint(h))
 	// Outermost: put the instrumented error writer on every request's

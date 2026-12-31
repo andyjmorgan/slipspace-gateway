@@ -14,6 +14,11 @@ import (
 	"github.com/andyjmorgan/slipspace-gateway/internal/connector"
 )
 
+// defaultMaxQueuedBytes is the per-track cap on body bytes waiting in the
+// ring. Records keep their request bodies alive, so the ring depth alone
+// would allow gigabytes to build up behind a stalled disk.
+const defaultMaxQueuedBytes = 128 << 20
+
 // defaultQueueSize is the per-track ring depth before drops kick in.
 const defaultQueueSize = 10000
 
@@ -54,6 +59,11 @@ type RegisterTrackOptions struct {
 	// QueueSize is the per-track bounded ring depth. Zero defaults
 	// to defaultQueueSize.
 	QueueSize int
+
+	// MaxQueuedBytes caps the body bytes held by records in the ring. A
+	// record that does not fit is dropped and counted in DroppedRing.
+	// Zero defaults to defaultMaxQueuedBytes.
+	MaxQueuedBytes int64
 
 	// Rotation policy for this track's active segment.
 	Rotation RotationOpts
@@ -174,9 +184,14 @@ func (s *Spool) RegisterTrack(opts RegisterTrackOptions) error {
 	if queueSize <= 0 {
 		queueSize = defaultQueueSize
 	}
+	maxQueuedBytes := opts.MaxQueuedBytes
+	if maxQueuedBytes <= 0 {
+		maxQueuedBytes = defaultMaxQueuedBytes
+	}
 	tOpts := trackOptions{
 		conn:       opts.Connector,
 		queueSize:  queueSize,
+		maxQueued:  maxQueuedBytes,
 		rotation:   opts.Rotation.withDefaults(),
 		retry:      opts.Retry.withDefaults(),
 		breaker:    opts.Breaker.withDefaults(),

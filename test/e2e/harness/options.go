@@ -29,6 +29,10 @@ type Options struct {
 	// threads through the binary without breaking forwarding.
 	UpstreamResponseHeaderTimeoutSeconds int
 
+	// MaxRequestBodyBytes sets SLIPSPACE_MAX_REQUEST_BODY_BYTES. 0 = leave
+	// default (32 MiB).
+	MaxRequestBodyBytes int
+
 	// PolicyYAML, when non-empty, replaces the policy.yaml content the
 	// harness would otherwise copy from config-dev/. Tests that need
 	// custom rules (terminating actions, multi-rule priority ordering,

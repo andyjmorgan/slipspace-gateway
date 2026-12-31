@@ -562,3 +562,42 @@ func TestPusher_EnqueueAfterCloseDropsInsteadOfPanicking(t *testing.T) {
 	// Close is idempotent.
 	p.Close(ctx)
 }
+
+// TestPusher_ByteBudgetDropsAndRecovers proves the queue is bounded by the
+// bytes its records hold: a record that does not fit is dropped as
+// queue_full, and capacity returns once the in-flight record is delivered.
+func TestPusher_ByteBudgetDropsAndRecovers(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		<-release
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	hooks := &hookLog{}
+	rec := sampleRecord()
+	p := New(Options{
+		Endpoint: srv.URL, Secret: "s", Workers: 1, Logger: discard(),
+		MaxQueuedBytes: rec.BodySize(), OnDropped: hooks.onDropped,
+	})
+	defer drain(t, p)
+
+	if !p.Enqueue(rec) {
+		t.Fatal("a record exactly at the budget must be accepted")
+	}
+	if p.Enqueue(rec) {
+		t.Fatal("a record over the budget must be dropped")
+	}
+	if drops, _ := hooks.snapshot(); len(drops) != 1 || drops[0] != DropQueueFull {
+		t.Fatalf("drops = %v, want one %q", drops, DropQueueFull)
+	}
+
+	close(release)
+	deadline := time.Now().Add(2 * time.Second)
+	for !p.Enqueue(rec) {
+		if time.Now().After(deadline) {
+			t.Fatal("budget was not released after delivery")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}

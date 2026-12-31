@@ -2,7 +2,8 @@ package bodycapture
 
 import "errors"
 
-// ErrBodyTooLarge is returned when the request body exceeds MaxBodyBytes.
+// ErrBodyTooLarge is returned when the request body exceeds
+// Limits.MaxBodyBytes.
 var ErrBodyTooLarge = errors.New("bodycapture: request body too large")
 
 // ErrParse wraps a JSON decoding failure on a typed RequestKind.
