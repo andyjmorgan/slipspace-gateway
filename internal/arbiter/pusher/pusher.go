@@ -42,6 +42,7 @@ import (
 	"time"
 
 	cc "github.com/andyjmorgan/slipspace-gateway/contracts/connector"
+	"github.com/andyjmorgan/slipspace-gateway/internal/bytebudget"
 	"github.com/andyjmorgan/slipspace-gateway/internal/safego"
 )
 
@@ -55,7 +56,8 @@ const (
 // permanently lost after Enqueue accepted it — except DropQueueFull, which is
 // the Enqueue-side drop. Fixed vocabulary so the metric label stays bounded.
 const (
-	// DropQueueFull: Enqueue found the bounded channel full.
+	// DropQueueFull: Enqueue found the bounded channel full, or the
+	// queued records already hold MaxQueuedBytes.
 	DropQueueFull = "queue_full"
 	// DropEncode: the record could not be marshalled or the request could
 	// not be built. Never retried — it can never succeed.
@@ -99,6 +101,11 @@ type Options struct {
 	// Buffer is the bounded queue depth. Defaults to 1024. When full, Enqueue
 	// drops and bumps the dropped counter.
 	Buffer int
+	// MaxQueuedBytes caps the body bytes held by records that are queued or
+	// being sent. Defaults to 128 MiB. When a record does not fit, Enqueue
+	// drops it with DropQueueFull. Records keep their request bodies alive,
+	// so Buffer alone would allow gigabytes to build up in an Arbiter outage.
+	MaxQueuedBytes int64
 	// Timeout is the per-send HTTP timeout. Zero defaults to 5s.
 	Timeout time.Duration
 	// Client is the HTTP transport. Defaults to an *http.Client with Timeout.
@@ -140,6 +147,7 @@ type Pusher struct {
 	onFailure   func(kind string)
 
 	ch      chan cc.Record
+	queued  *bytebudget.Budget
 	wg      sync.WaitGroup
 	dropped atomic.Int64
 	sent    atomic.Int64
@@ -165,6 +173,7 @@ type Pusher struct {
 const (
 	defaultWorkers     = 2
 	defaultBuffer      = 1024
+	defaultMaxQueued   = 128 << 20
 	defaultTimeout     = 5 * time.Second
 	defaultMaxAttempts = 5
 	defaultBackoffBase = 250 * time.Millisecond
@@ -180,6 +189,10 @@ func New(opts Options) *Pusher {
 	buffer := opts.Buffer
 	if buffer <= 0 {
 		buffer = defaultBuffer
+	}
+	maxQueued := opts.MaxQueuedBytes
+	if maxQueued <= 0 {
+		maxQueued = defaultMaxQueued
 	}
 	timeout := opts.Timeout
 	if timeout <= 0 {
@@ -219,6 +232,7 @@ func New(opts Options) *Pusher {
 		onDropped:   opts.OnDropped,
 		onFailure:   opts.OnFailure,
 		ch:          make(chan cc.Record, buffer),
+		queued:      bytebudget.New(maxQueued),
 		draining:    make(chan struct{}),
 	}
 	for range workers {
@@ -244,10 +258,17 @@ func (p *Pusher) Enqueue(rec cc.Record) bool {
 		p.dropHook(DropClosed)
 		return false
 	}
+	size := rec.BodySize()
+	if !p.queued.TryAcquire(size) {
+		p.dropped.Add(1)
+		p.dropHook(DropQueueFull)
+		return false
+	}
 	select {
 	case p.ch <- rec:
 		return true
 	default:
+		p.queued.Release(size)
 		p.dropped.Add(1)
 		p.dropHook(DropQueueFull)
 		return false
@@ -295,6 +316,7 @@ func (p *Pusher) worker() {
 	defer p.wg.Done()
 	for rec := range p.ch {
 		p.deliver(rec)
+		p.queued.Release(rec.BodySize())
 	}
 }
 

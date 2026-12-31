@@ -44,6 +44,20 @@ const (
 	// surfacing as spurious 502s on legitimate long-tail requests.
 	MinUpstreamResponseHeaderTimeoutSeconds = 120
 
+	// DefaultMaxRequestBodyBytes caps one inbound request body; larger ones
+	// get a 413. Agent clients resend the whole conversation every turn, so
+	// a session with inline base64 screenshots passes 10 MiB. 32 MiB leaves
+	// room for that and stays under the documented request limits of the
+	// OpenAI, Anthropic, and Gemini APIs.
+	DefaultMaxRequestBodyBytes = 32 * 1024 * 1024
+
+	// DefaultMaxInFlightBodyBytes caps the raw request bytes buffered across
+	// all concurrent requests; a request that does not fit gets a 503. The
+	// parsed body and any rule-driven rewrite cost several times the raw
+	// size, so this is deliberately well below a typical pod memory limit.
+	// 256 MiB is eight bodies at the default per-request cap.
+	DefaultMaxInFlightBodyBytes = 256 * 1024 * 1024
+
 	// DefaultAdminSnapshotIntervalMs is how often, in milliseconds, the admin
 	// console's metric snapshotter reads the in-process registry. 5 minutes
 	// gives the 24h dashboard 288 sample points, matching the design's
@@ -95,6 +109,8 @@ const (
 	EnvRulesMaxGroupDepth   = "SLIPSPACE_RULES_MAX_GROUP_DEPTH"
 
 	EnvUpstreamResponseHeaderTimeoutSeconds = "SLIPSPACE_UPSTREAM_RESPONSE_HEADER_TIMEOUT_SECONDS"
+	EnvMaxRequestBodyBytes                  = "SLIPSPACE_MAX_REQUEST_BODY_BYTES"
+	EnvMaxInFlightBodyBytes                 = "SLIPSPACE_MAX_IN_FLIGHT_BODY_BYTES"
 	EnvAdminSnapshotIntervalMs              = "SLIPSPACE_ADMIN_SNAPSHOT_INTERVAL_MS"
 	EnvAdminLiveFeedCapacity                = "SLIPSPACE_ADMIN_LIVE_FEED_CAPACITY"
 	EnvAdminLiveFeedBodyBytes               = "SLIPSPACE_ADMIN_LIVE_FEED_BODY_BYTES"
@@ -125,6 +141,8 @@ var envVarNames = []string{
 	EnvSpoolRoot,
 	EnvRulesMaxGroupDepth,
 	EnvUpstreamResponseHeaderTimeoutSeconds,
+	EnvMaxRequestBodyBytes,
+	EnvMaxInFlightBodyBytes,
 	EnvAdminSnapshotIntervalMs,
 	EnvAdminLiveFeedCapacity,
 	EnvAdminLiveFeedBodyBytes,
@@ -209,6 +227,15 @@ type ServerEnv struct {
 	// MinUpstreamResponseHeaderTimeoutSeconds so a too-aggressive value
 	// can't cancel slow-but-healthy upstreams mid-handshake.
 	UpstreamResponseHeaderTimeoutSeconds int
+
+	// MaxRequestBodyBytes caps one inbound request body. Larger bodies are
+	// rejected with a 413 before any upstream call.
+	MaxRequestBodyBytes int
+
+	// MaxInFlightBodyBytes caps the raw request bytes buffered across all
+	// concurrent requests. Requests that do not fit are rejected with a 503
+	// and Retry-After. Validate requires it to be >= MaxRequestBodyBytes.
+	MaxInFlightBodyBytes int
 
 	// AdminSnapshotIntervalMs is the interval the admin console's
 	// metric snapshotter uses between Collect calls, in milliseconds.
@@ -334,6 +361,14 @@ func LoadEnv() (*ServerEnv, error) {
 	if err != nil {
 		return nil, err
 	}
+	maxRequestBody, err := envInt(EnvMaxRequestBodyBytes, DefaultMaxRequestBodyBytes)
+	if err != nil {
+		return nil, err
+	}
+	maxInFlightBody, err := envInt(EnvMaxInFlightBodyBytes, DefaultMaxInFlightBodyBytes)
+	if err != nil {
+		return nil, err
+	}
 	snapInterval, err := envInt(EnvAdminSnapshotIntervalMs, DefaultAdminSnapshotIntervalMs)
 	if err != nil {
 		return nil, err
@@ -365,6 +400,8 @@ func LoadEnv() (*ServerEnv, error) {
 		SpoolRoot:                            envString(EnvSpoolRoot, DefaultSpoolRoot),
 		RulesMaxGroupDepth:                   groupDepth,
 		UpstreamResponseHeaderTimeoutSeconds: upstreamHeaderTimeout,
+		MaxRequestBodyBytes:                  maxRequestBody,
+		MaxInFlightBodyBytes:                 maxInFlightBody,
 		AdminSnapshotIntervalMs:              snapInterval,
 		AdminLiveFeedCapacity:                liveFeedCap,
 		AdminLiveFeedBodyBytes:               bodyBytes,
@@ -424,6 +461,12 @@ func (e *ServerEnv) Validate() error {
 	}
 	if e.UpstreamResponseHeaderTimeoutSeconds < MinUpstreamResponseHeaderTimeoutSeconds {
 		return fmt.Errorf("%s=%d: %w: must be >= %d", EnvUpstreamResponseHeaderTimeoutSeconds, e.UpstreamResponseHeaderTimeoutSeconds, ErrInvalidEnv, MinUpstreamResponseHeaderTimeoutSeconds)
+	}
+	if e.MaxRequestBodyBytes <= 0 {
+		return fmt.Errorf("%s=%d: %w: must be positive", EnvMaxRequestBodyBytes, e.MaxRequestBodyBytes, ErrInvalidEnv)
+	}
+	if e.MaxInFlightBodyBytes < e.MaxRequestBodyBytes {
+		return fmt.Errorf("%s=%d: %w: must be >= %s (%d)", EnvMaxInFlightBodyBytes, e.MaxInFlightBodyBytes, ErrInvalidEnv, EnvMaxRequestBodyBytes, e.MaxRequestBodyBytes)
 	}
 	if e.AdminSnapshotIntervalMs <= 0 {
 		return fmt.Errorf("%s=%d: %w: must be positive", EnvAdminSnapshotIntervalMs, e.AdminSnapshotIntervalMs, ErrInvalidEnv)

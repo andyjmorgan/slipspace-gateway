@@ -2,6 +2,7 @@ package spool
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -28,6 +29,9 @@ func newTestTrack(t *testing.T, opts trackOptions) *track {
 	}
 	if opts.queueSize == 0 {
 		opts.queueSize = 16
+	}
+	if opts.maxQueued == 0 {
+		opts.maxQueued = defaultMaxQueuedBytes
 	}
 	opts.rotation = opts.rotation.withDefaults()
 	opts.retry = opts.retry.withDefaults()
@@ -902,5 +906,40 @@ func TestAttemptUploads_ClaimFailureOpensBreaker(t *testing.T) {
 	if got := tr.breaker.State(); got == BreakerClosed {
 		t.Error("breaker still closed after repeated Claim failures — " +
 			"a failed claim is being recorded as a successful upload")
+	}
+}
+
+// TestTrack_EnqueueDropsOverByteBudget proves the ring is bounded by the
+// bytes its records hold, not only by their count, and that draining a
+// record frees its bytes.
+func TestTrack_EnqueueDropsOverByteBudget(t *testing.T) {
+	tr := newTestTrack(t, trackOptions{conn: &namedFake{name: "x"}, maxQueued: 10})
+	rec := cc.Record{ID: "r", Request: cc.RequestPart{Body: json.RawMessage(`"123456"`)}} // 8 bytes
+
+	tr.enqueue(rec)
+	tr.enqueue(rec)
+	if got := tr.droppedRing.Load(); got != 1 {
+		t.Fatalf("droppedRing = %d, want 1", got)
+	}
+
+	tr.handleRecord(<-tr.queue)
+	tr.enqueue(rec)
+	if got := tr.enqueued.Load(); got != 2 {
+		t.Fatalf("enqueued = %d, want 2 once the first record drained", got)
+	}
+	if err := tr.sealCurrent(); err != nil {
+		t.Fatalf("sealCurrent: %v", err)
+	}
+}
+
+// TestTrack_FullRingReleasesBytes proves a record refused for count does not
+// leak its byte reservation.
+func TestTrack_FullRingReleasesBytes(t *testing.T) {
+	tr := newTestTrack(t, trackOptions{conn: &namedFake{name: "x"}, queueSize: 1})
+	rec := cc.Record{ID: "r", Request: cc.RequestPart{Body: json.RawMessage(`"123456"`)}}
+	tr.enqueue(rec)
+	tr.enqueue(rec)
+	if got := tr.queued.Used(); got != rec.BodySize() {
+		t.Fatalf("queued bytes = %d, want %d", got, rec.BodySize())
 	}
 }

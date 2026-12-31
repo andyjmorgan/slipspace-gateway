@@ -26,6 +26,7 @@ import (
 	"github.com/andyjmorgan/slipspace-gateway/internal/headers"
 	"github.com/andyjmorgan/slipspace-gateway/internal/httperr"
 	"github.com/andyjmorgan/slipspace-gateway/internal/middleware/auth"
+	"github.com/andyjmorgan/slipspace-gateway/internal/middleware/bodycapture"
 	resiliencemw "github.com/andyjmorgan/slipspace-gateway/internal/middleware/resilience"
 	"github.com/andyjmorgan/slipspace-gateway/internal/middleware/rules"
 	"github.com/andyjmorgan/slipspace-gateway/internal/observability"
@@ -240,7 +241,11 @@ func run(ctx context.Context) error {
 	if err := registerBreakerStateGauge(obs, breakers); err != nil {
 		return fmt.Errorf("gateway: register cb.state gauge: %w", err)
 	}
-	dataPlane := buildDataPlaneHandler(resolver, forwarder, evaluator, observerFactory, store, breakers, obs.Meters, errs, redactor, env.ExternalURL, logger)
+	bodyLimits := bodycapture.Limits{
+		MaxBodyBytes:     int64(env.MaxRequestBodyBytes),
+		MaxInFlightBytes: int64(env.MaxInFlightBodyBytes),
+	}
+	dataPlane := buildDataPlaneHandler(resolver, forwarder, evaluator, observerFactory, store, breakers, obs.Meters, errs, redactor, env.ExternalURL, bodyLimits, logger)
 
 	// Capture wraps completion + recovery so even locally rejected requests
 	// and recovered panics have a response body available to Live Messages.

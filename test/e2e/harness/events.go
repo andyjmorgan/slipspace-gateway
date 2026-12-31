@@ -164,7 +164,7 @@ func (h *Harness) captureHandler(w http.ResponseWriter, r *http.Request) {
 	_ = r.Body.Close()
 
 	scanner := bufio.NewScanner(bytes.NewReader(body))
-	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	scanner.Buffer(make([]byte, 64*1024), 64*1024*1024)
 	for scanner.Scan() {
 		var rec cc.Record
 		if err := json.Unmarshal(scanner.Bytes(), &rec); err != nil {

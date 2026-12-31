@@ -21,10 +21,13 @@ const (
 	HeaderSignature = "X-Slipspace-Signature"
 )
 
-// maxRecordBytes caps a single Record POST. The gateway bounds captured bodies
-// at 10 MiB inbound; this leaves headroom for the JSON envelope around them. A
-// runaway record is rejected rather than buffered without limit.
-const maxRecordBytes = 16 << 20 // 16 MiB
+// maxRecordBytes caps a single Record POST. A record carries the
+// request body (32 MiB at the gateway's default cap), the captured response
+// (8 MiB by default) and its reassembled form, plus JSON escaping. 64 MiB
+// covers those defaults with headroom; a gateway configured with a higher
+// request cap can exceed it and lose the record. A runaway record is rejected
+// rather than buffered without limit.
+const maxRecordBytes = 64 << 20 // 64 MiB
 
 // recordVerifier is the registry slice the handler needs: HMAC trust.
 type recordVerifier interface {

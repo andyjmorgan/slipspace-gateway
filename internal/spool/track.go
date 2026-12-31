@@ -12,6 +12,7 @@ import (
 	"time"
 
 	cc "github.com/andyjmorgan/slipspace-gateway/contracts/connector"
+	"github.com/andyjmorgan/slipspace-gateway/internal/bytebudget"
 	"github.com/andyjmorgan/slipspace-gateway/internal/connector"
 	"github.com/andyjmorgan/slipspace-gateway/internal/safego"
 )
@@ -24,7 +25,7 @@ type TrackStats struct {
 	// Enqueued counts records accepted onto the ring by Enqueue.
 	Enqueued uint64
 	// DroppedRing counts records Enqueue dropped because the ring was
-	// full — the loss counter invariant #2 leans on.
+	// full, by record count or by MaxQueuedBytes — the loss counter invariant #2 leans on.
 	DroppedRing uint64
 	// Written counts records the drain goroutine wrote to a segment.
 	Written uint64
@@ -51,6 +52,7 @@ type TrackStats struct {
 type trackOptions struct {
 	conn          connector.Connector
 	queueSize     int
+	maxQueued     int64
 	rotation      RotationOpts
 	retry         RetryOpts
 	breaker       BreakerOpts
@@ -69,6 +71,9 @@ type track struct {
 
 	manager *Manager
 	queue   chan cc.Record
+	// queued tracks the body bytes held by records in queue and by the one
+	// being written.
+	queued *bytebudget.Budget
 
 	stopOnce sync.Once
 	stopCh   chan struct{}
@@ -108,19 +113,26 @@ func newTrack(name string, manager *Manager, opts trackOptions) *track {
 		opts:       opts,
 		manager:    manager,
 		queue:      make(chan cc.Record, opts.queueSize),
+		queued:     bytebudget.New(opts.maxQueued),
 		stopCh:     make(chan struct{}),
 		uploadKick: make(chan struct{}, 1),
 		breaker:    newBreaker(opts.breaker, opts.now),
 	}
 }
 
-// enqueue is non-blocking. If the queue is full the record is dropped
-// and the drop counter increments.
+// enqueue is non-blocking. If the queue is full, by count or by bytes, the
+// record is dropped and the drop counter increments.
 func (t *track) enqueue(rec cc.Record) {
+	size := rec.BodySize()
+	if !t.queued.TryAcquire(size) {
+		t.droppedRing.Add(1)
+		return
+	}
 	select {
 	case t.queue <- rec:
 		t.enqueued.Add(1)
 	default:
+		t.queued.Release(size)
 		t.droppedRing.Add(1)
 	}
 }
@@ -223,6 +235,7 @@ func (t *track) drainQueue() {
 }
 
 func (t *track) handleRecord(rec cc.Record) {
+	defer t.queued.Release(rec.BodySize())
 	if err := t.writeRecord(rec); err != nil {
 		t.writeErrors.Add(1)
 		t.opts.logger.Error("spool: write record failed",

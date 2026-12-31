@@ -653,6 +653,9 @@ func (h *Harness) gatewayEnv(configDir string) []string {
 	if h.opts.UpstreamResponseHeaderTimeoutSeconds > 0 {
 		env = append(env, fmt.Sprintf("SLIPSPACE_UPSTREAM_RESPONSE_HEADER_TIMEOUT_SECONDS=%d", h.opts.UpstreamResponseHeaderTimeoutSeconds))
 	}
+	if h.opts.MaxRequestBodyBytes > 0 {
+		env = append(env, fmt.Sprintf("SLIPSPACE_MAX_REQUEST_BODY_BYTES=%d", h.opts.MaxRequestBodyBytes))
+	}
 	// Tight snapshot interval so the admin dashboard reflects real
 	// traffic within an e2e test's wall-clock budget. Production
 	// default is 5 minutes (configured at the env var's default).

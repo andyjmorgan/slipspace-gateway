@@ -31,6 +31,8 @@ func TestLoadEnv_AllDefaults(t *testing.T) {
 		{"OTLPProtocol", env.OTLPProtocol, config.DefaultOTLPProtocol},
 		{"ConfigDir", env.ConfigDir, config.DefaultConfigDir},
 		{"SpoolRoot", env.SpoolRoot, config.DefaultSpoolRoot},
+		{"MaxRequestBodyBytes", env.MaxRequestBodyBytes, config.DefaultMaxRequestBodyBytes},
+		{"MaxInFlightBodyBytes", env.MaxInFlightBodyBytes, config.DefaultMaxInFlightBodyBytes},
 		{"RulesMaxGroupDepth", env.RulesMaxGroupDepth, config.DefaultRulesMaxGroupDepth},
 		{"UpstreamResponseHeaderTimeoutSeconds", env.UpstreamResponseHeaderTimeoutSeconds, config.DefaultUpstreamResponseHeaderTimeoutSeconds},
 		{"AdminLiveFeedCapacity", env.AdminLiveFeedCapacity, config.DefaultAdminLiveFeedCapacity},
@@ -63,6 +65,8 @@ func TestLoadEnv_OverridesApplied(t *testing.T) {
 	t.Setenv(config.EnvSpoolRoot, "/var/spool/slipspace-test")
 	t.Setenv(config.EnvRulesMaxGroupDepth, "16")
 	t.Setenv(config.EnvUpstreamResponseHeaderTimeoutSeconds, "300")
+	t.Setenv(config.EnvMaxRequestBodyBytes, "1048576")
+	t.Setenv(config.EnvMaxInFlightBodyBytes, "4194304")
 
 	env, err := config.LoadEnv()
 	if err != nil {
@@ -74,6 +78,10 @@ func TestLoadEnv_OverridesApplied(t *testing.T) {
 
 	if env.UpstreamResponseHeaderTimeoutSeconds != 300 {
 		t.Errorf("UpstreamResponseHeaderTimeoutSeconds = %d", env.UpstreamResponseHeaderTimeoutSeconds)
+	}
+
+	if env.MaxRequestBodyBytes != 1<<20 || env.MaxInFlightBodyBytes != 4<<20 {
+		t.Errorf("body limits = %d / %d", env.MaxRequestBodyBytes, env.MaxInFlightBodyBytes)
 	}
 
 	if env.HTTPBind != "127.0.0.1:0" {
@@ -166,6 +174,8 @@ func TestLoadEnv_BadIntWrapsErrInvalidEnv(t *testing.T) {
 		key  string
 	}{
 		{"drain", config.EnvShutdownDrainSeconds},
+		{"max_request_body", config.EnvMaxRequestBodyBytes},
+		{"max_in_flight_body", config.EnvMaxInFlightBodyBytes},
 		{"group_depth", config.EnvRulesMaxGroupDepth},
 		{"upstream_header_timeout", config.EnvUpstreamResponseHeaderTimeoutSeconds},
 		{"live_feed_capacity", config.EnvAdminLiveFeedCapacity},
@@ -240,6 +250,8 @@ func TestServerEnv_Validate_NonPositiveInts(t *testing.T) {
 	}{
 		{"drain", func(e *config.ServerEnv) { e.ShutdownDrainSeconds = 0 }},
 		{"spool_root_empty", func(e *config.ServerEnv) { e.SpoolRoot = "" }},
+		{"max_request_body_zero", func(e *config.ServerEnv) { e.MaxRequestBodyBytes = 0 }},
+		{"in_flight_below_request_cap", func(e *config.ServerEnv) { e.MaxInFlightBodyBytes = e.MaxRequestBodyBytes - 1 }},
 		{"group_depth_low", func(e *config.ServerEnv) { e.RulesMaxGroupDepth = 0 }},
 		{"group_depth_high", func(e *config.ServerEnv) { e.RulesMaxGroupDepth = config.MaxRulesMaxGroupDepth + 1 }},
 		{"upstream_header_timeout_below_floor", func(e *config.ServerEnv) {

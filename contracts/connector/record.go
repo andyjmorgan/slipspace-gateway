@@ -234,6 +234,13 @@ type RequestPart struct {
 	BodyOmitted bool `json:"body_omitted,omitempty"`
 }
 
+// BodySize returns the bytes held by the record's inline bodies: request,
+// response, and reassembled response. Sinks use it to bound queue memory;
+// headers and metadata are not counted.
+func (r *Record) BodySize() int64 {
+	return int64(len(r.Request.Body) + len(r.Response.Body) + len(r.Response.Assembled))
+}
+
 // ResponsePart is the response half of a [Record].
 type ResponsePart struct {
 	// Status is the HTTP status the client received.

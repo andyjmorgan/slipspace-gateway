@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-const maxRequestBody = 8 << 20
+const maxRequestBody = 64 << 20
 
 // sessionHeader is the inbound HTTP header the server reads to scope a
 // request to a registry session pool. The gateway already echoes this
